@@ -1,0 +1,7 @@
+{
+  "name": "bugou-v2-browser-game",
+  "version": "2.0.0",
+  "private": true,
+  "type": "module",
+  "description": "BUGOU?! 3D multiplayer browser game (static hosting; no build step)"
+}

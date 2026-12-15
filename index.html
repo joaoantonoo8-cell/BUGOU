@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#080b16">
+  <meta name="description" content="BUGOU?! — jogo 3D multiplayer grátis para 2 a 8 jogadores.">
+  <title>BUGOU?! — V2</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700;800&family=Space+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <div class="ambient ambient-a"></div><div class="ambient ambient-b"></div>
+
+  <!-- HOME / PROFILE -->
+  <main id="home-screen" class="screen home-screen">
+    <header class="top-nav">
+      <a class="brand-small" href="#home" aria-label="BUGOU início">BUGOU<span>?!</span></a>
+      <div class="nav-status"><i class="status-dot"></i> JOGO DE FESTA 3D <span class="nav-divider"></span> 2–8 JOGADORES</div>
+      <div class="version-chip">VERSÃO 2.0</div>
+    </header>
+
+    <section class="home-layout">
+      <div class="hero-copy">
+        <div class="eyebrow"><span class="eyebrow-line"></span> A REALIDADE ESTÁ INSTÁVEL</div>
+        <h1>O JOGO ESTÁ<br><span class="gradient-word">NORMAL.</span><br><span class="outline-word">CONFIA.</span></h1>
+        <p class="hero-description">Entre com seus amigos em uma arena 3D onde as regras mudam, os bugs são suspeitos e ninguém está seguro.</p>
+        <div class="feature-pills">
+          <span>✦ 3D NO NAVEGADOR</span><span>⌁ SEM CADASTRO</span><span>◉ GRÁTIS</span>
+        </div>
+        <div class="hero-orbit" aria-hidden="true">
+          <div class="orbit-ring orbit-ring-one"></div><div class="orbit-ring orbit-ring-two"></div>
+          <div class="orbit-core"><span>?!</span></div><div class="orbit-spark spark-one"></div><div class="orbit-spark spark-two"></div><div class="orbit-spark spark-three"></div>
+          <div class="orbit-caption">ERRO 404: NORMALIDADE NÃO ENCONTRADA</div>
+        </div>
+      </div>
+
+      <div class="home-panel panel-glass">
+        <div class="panel-heading">
+          <div><div class="eyebrow">ANTES DE JOGAR</div><h2>Seu personagem</h2></div>
+          <div class="free-tag">100% GRÁTIS</div>
+        </div>
+        <label class="field-label" for="player-name">NOME DE JOGADOR</label>
+        <div class="name-input-wrap"><span class="input-prefix">@</span><input id="player-name" type="text" minlength="3" maxlength="16" autocomplete="nickname" placeholder="Seu nome" spellcheck="false"></div>
+        <p class="field-hint">De 3 a 16 caracteres. Nomes não podem se repetir na mesma sala.</p>
+
+        <div class="avatar-heading"><label class="field-label">ESCOLHA SEU AVATAR</label><span id="avatar-selected-label" class="selected-avatar-label">BOT</span></div>
+        <div id="avatar-picker" class="avatar-picker" role="group" aria-label="Escolha seu avatar">
+          <button class="avatar-option selected" type="button" data-avatar="bot" aria-pressed="true"><span class="avatar-face avatar-bot">🤖</span><span>Bot</span></button>
+          <button class="avatar-option" type="button" data-avatar="slime" aria-pressed="false"><span class="avatar-face avatar-slime">🟢</span><span>Geleca</span></button>
+          <button class="avatar-option" type="button" data-avatar="cat" aria-pressed="false"><span class="avatar-face avatar-cat">🐱</span><span>Gato</span></button>
+          <button class="avatar-option" type="button" data-avatar="ghost" aria-pressed="false"><span class="avatar-face avatar-ghost">👻</span><span>Fantasma</span></button>
+          <button class="avatar-option" type="button" data-avatar="alien" aria-pressed="false"><span class="avatar-face avatar-alien">👽</span><span>Alien</span></button>
+          <button class="avatar-option" type="button" data-avatar="cube" aria-pressed="false"><span class="avatar-face avatar-cube">🧊</span><span>Cubo</span></button>
+          <button class="avatar-option" type="button" data-avatar="fox" aria-pressed="false"><span class="avatar-face avatar-fox">🦊</span><span>Raposa</span></button>
+          <button class="avatar-option" type="button" data-avatar="orb" aria-pressed="false"><span class="avatar-face avatar-orb">🔮</span><span>Orbe</span></button>
+        </div>
+        <div class="profile-preview"><div id="profile-avatar-preview" class="profile-avatar-preview">🤖</div><div class="profile-preview-copy"><strong id="profile-name-preview">Jogador</strong><span>Seu personagem na arena</span></div><span class="preview-check">✓</span></div>
+
+        <div class="panel-divider"></div>
+        <div class="room-actions">
+          <button id="create-room-btn" class="primary-button" type="button"><span>＋</span> CRIAR SALA</button>
+          <div class="join-block">
+            <div class="join-label">OU ENTRE NA SALA DE UM AMIGO</div>
+            <div class="join-input-row"><input id="room-code-input" type="text" maxlength="16" placeholder="CÓDIGO DA SALA" autocomplete="off" spellcheck="false"><button id="join-room-btn" class="secondary-button" type="button">ENTRAR ↗</button></div>
+          </div>
+        </div>
+        <div id="home-message" class="message-line" role="status" aria-live="polite"></div>
+        <div class="panel-footnote"><span>🔒</span> Sem conta, sem Firebase e sem compras. Seu perfil fica salvo neste dispositivo.</div>
+      </div>
+    </section>
+    <footer class="home-footer"><span>BUGOU?! © 2026</span><span>FEITO PARA DAR ERRADO.</span><span>FUNCIONA EM PC E CELULAR</span></footer>
+  </main>
+
+  <!-- LOBBY: separated from actual gameplay -->
+  <main id="lobby-screen" class="screen lobby-screen is-hidden">
+    <header class="top-nav lobby-nav">
+      <a class="brand-small" href="#lobby">BUGOU<span>?!</span></a>
+      <div class="nav-status"><i class="status-dot"></i> SALA PRIVADA <span class="nav-divider"></span> AGUARDANDO JOGADORES</div>
+      <button id="lobby-leave-top" class="text-button" type="button">← SAIR</button>
+    </header>
+    <section class="lobby-layout">
+      <div class="lobby-intro">
+        <div class="eyebrow"><span class="eyebrow-line"></span> PONTO DE ENCONTRO</div>
+        <h1>REUNIÃO<br>DE <span class="gradient-word">BUGS.</span></h1>
+        <p>Chame sua equipe. Quando houver pelo menos 2 jogadores, o anfitrião poderá iniciar a bagunça.</p>
+        <div class="lobby-room-card">
+          <div class="room-card-top"><span>CÓDIGO DA SALA</span><span class="live-indicator">● AO VIVO</span></div>
+          <div class="room-code-wrap"><strong id="lobby-room-code">BUGOU------</strong><button id="copy-room-code-btn" class="copy-button" type="button" aria-label="Copiar código">⧉</button></div>
+          <div class="room-share-hint">Envie este código para seus amigos entrarem.</div>
+        </div>
+        <div class="lobby-rules"><div class="rules-icon">!</div><div><strong>Regra número 1</strong><span>Não confie em nada que o jogo disser.</span></div></div>
+      </div>
+
+      <div class="lobby-panel panel-glass">
+        <div class="lobby-panel-top"><div><div class="eyebrow">SUA EQUIPE</div><h2>Jogadores <span id="lobby-count">1/8</span></h2></div><div id="host-badge" class="host-badge">★ ANFITRIÃO</div></div>
+        <div id="lobby-player-list" class="lobby-player-list"></div>
+        <div id="lobby-status" class="lobby-status"><span class="waiting-pulse"></span> Esperando mais jogadores...</div>
+        <div class="lobby-panel-actions"><button id="edit-profile-btn" class="secondary-button edit-profile-button" type="button">✎ EDITAR PERSONAGEM</button><button id="start-match-btn" class="primary-button start-button" type="button" disabled>INICIAR PARTIDA <span>→</span></button></div>
+        <div id="lobby-message" class="message-line" role="status" aria-live="polite"></div>
+        <div class="lobby-bottom-note">Mínimo: 2 jogadores <span>•</span> Máximo: 8 jogadores <span>•</span> Sem bots</div>
+      </div>
+    </section>
+    <footer class="home-footer"><span>BUGOU?! © 2026</span><span>O ANFITRIÃO CONTROLA O INÍCIO</span><span>PRONTO PARA BUGS?</span></footer>
+  </main>
+
+  <!-- ACTUAL GAME: own screen and own 3D canvas -->
+  <main id="game-screen" class="game-screen is-hidden">
+    <canvas id="game-canvas" aria-label="Arena 3D do jogo BUGOU"></canvas>
+    <div class="game-vignette"></div>
+    <header class="game-topbar">
+      <div class="game-brand-box"><div class="brand-small">BUGOU<span>?!</span></div><div class="game-score-label">SEUS FRAGMENTOS <strong id="my-score">0</strong></div></div>
+      <div class="game-timer-box"><span>TEMPO RESTANTE</span><strong id="game-timer">01:30</strong></div>
+      <button id="game-leave-btn" class="game-leave-button" type="button">SAIR <span>✕</span></button>
+    </header>
+    <aside class="game-scoreboard"><div class="scoreboard-title">PLACAR <span id="game-player-count">2/8</span></div><div id="game-score-list"></div></aside>
+    <div id="game-event-banner" class="game-event-banner">SEM BUGS. POR ENQUANTO.</div>
+    <div class="game-hint"><strong>W A S D</strong> mover <span>•</span> <strong>ESPAÇO</strong> pular <span>•</span> <strong>SHIFT</strong> correr</div>
+
+    <div id="mobile-controls" class="mobile-controls" aria-label="Controles de celular">
+      <div id="joystick-base" class="joystick-base" aria-label="Analógico virtual"><div id="joystick-knob" class="joystick-knob"></div></div>
+      <div class="mobile-action-buttons"><button id="mobile-sprint" class="touch-action sprint-action" type="button">⚡<small>CORRER</small></button><button id="mobile-jump" class="touch-action jump-action" type="button">↑<small>PULAR</small></button></div>
+    </div>
+  </main>
+
+  <!-- PROFILE EDIT MODAL -->
+  <div id="profile-modal" class="modal-backdrop is-hidden" role="dialog" aria-modal="true" aria-labelledby="profile-modal-title">
+    <div class="modal-card panel-glass">
+      <button id="close-profile-modal" class="modal-close" type="button" aria-label="Fechar">×</button>
+      <div class="eyebrow">PERSONALIZAÇÃO</div><h2 id="profile-modal-title">Seu personagem</h2>
+      <label class="field-label" for="modal-player-name">NOME DE JOGADOR</label><input id="modal-player-name" class="modal-name-input" maxlength="16" placeholder="Seu nome" autocomplete="nickname">
+      <div class="avatar-heading"><label class="field-label">ESCOLHA SEU AVATAR</label><span id="modal-avatar-label" class="selected-avatar-label">BOT</span></div>
+      <div id="modal-avatar-picker" class="avatar-picker modal-avatar-picker"></div>
+      <div id="profile-modal-message" class="message-line" role="status" aria-live="polite"></div>
+      <button id="save-profile-btn" class="primary-button modal-save-button" type="button">SALVAR PERSONAGEM ✓</button>
+    </div>
+  </div>
+
+  <!-- MATCH RESULT -->
+  <div id="result-modal" class="modal-backdrop is-hidden" role="dialog" aria-modal="true" aria-labelledby="result-title">
+    <div class="modal-card result-card panel-glass">
+      <div class="result-trophy">🏆</div><div class="eyebrow">FIM DE PARTIDA</div><h2 id="result-title">A REALIDADE SOBREVIVEU?</h2><p id="result-description">A partida terminou.</p>
+      <div id="result-ranking" class="result-ranking"></div>
+      <button id="return-lobby-btn" class="primary-button modal-save-button" type="button">VOLTAR AO LOBBY</button>
+    </div>
+  </div>
+
+  <div id="toast" class="toast is-hidden" role="status" aria-live="polite"></div>
+  <script type="module" src="./js/main.js"></script>
+</body>
+</html>
