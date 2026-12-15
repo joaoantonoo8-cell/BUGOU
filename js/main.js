@@ -1,7 +1,6 @@
 import { MultiplayerRoom, cleanName } from './network.js';
-const SHARDS = [
-  [-12,-11],[-6,-12],[1,-12],[9,-10],[13,-4],[-12,-3],[-5,-4],[3,-3],[10,3],[13,11],[5,12],[-3,11],[-11,10],[0,4]
-].map(([x,z]) => ({x,z}));
+import { SHARD_POSITIONS, getShardPosition, isMapBlocked, isInMapHazard } from './map-data.js';
+const SHARDS = SHARD_POSITIONS.map(([x,z]) => ({x,z}));
 const avatarEmoji = { bot:'🤖', slime:'🟢', cat:'🐱', ghost:'👻', alien:'👽', cube:'🧊', fox:'🦊', orb:'🔮' };
 const avatarLabels = { bot:'Bot', slime:'Geleca', cat:'Gato', ghost:'Fantasma', alien:'Alien', cube:'Cubo', fox:'Raposa', orb:'Orbe' };
 
@@ -14,7 +13,8 @@ const AVATAR_INFO = [
 ];
 const COLORS = ['#61eadc','#ff74a7','#ffe17b','#a58dff','#8eec82','#ff986d','#76adff','#ed91f1'];
 const ROUND_MS = 90_000;
-const SHARD_GOAL = 10;
+const SHARD_GOAL = 22;
+const SHARD_PICKUP_DISTANCE_SQ = .62;
 
 function randomGuestName() {
   return `Jogador${Math.floor(100 + Math.random() * 900)}`;
@@ -40,6 +40,8 @@ let gamePhase = 'menu';
 let shardsActive = SHARDS.map(() => true);
 let eventName = '';
 let eventEndsAt = 0;
+let eventStartedAt = 0;
+let eventSeed = 0;
 let gameEndsAt = 0;
 let nextEventAt = 0;
 let lastSnapshotAt = 0;
@@ -47,6 +49,9 @@ let lastPositionAt = 0;
 let lastHudAt = 0;
 let lastFrameAt = performance.now();
 let localVelocityY = 0;
+let iceMomentumX = 0;
+let iceMomentumZ = 0;
+const hazardCooldowns = new Map();
 let jumpQueued = false;
 let touchJump = false;
 let touchSprint = false;
@@ -277,6 +282,8 @@ function buildPayload() {
     shards: [...shardsActive],
     timeLeft: Math.max(0, Math.ceil((gameEndsAt - Date.now()) / 1000)),
     eventName,
+    eventSeed,
+    eventElapsed: eventName ? Math.max(0, Date.now() - eventStartedAt) : 0,
     eventRemaining: Math.max(0, eventEndsAt - Date.now())
   };
 }
@@ -291,15 +298,18 @@ async function ensureWorld() {
 async function startMatch() {
   if (!network || network.role !== 'host' || network.players.size < 2 || network.players.size > 8) return;
   shardsActive = SHARDS.map(() => true);
-  eventName = ''; eventEndsAt = 0;
+  eventName = ''; eventEndsAt = 0; eventStartedAt = 0; eventSeed = 0;
   gameEndsAt = Date.now() + ROUND_MS;
-  nextEventAt = Date.now() + 9000;
+  nextEventAt = Date.now() + 6500;
+  hazardCooldowns.clear(); iceMomentumX = 0; iceMomentumZ = 0;
   let index = 0;
   for (const player of network.players.values()) {
     player.score = 0;
     player.x = (index % 4 - 1.5) * 2.7;
     player.y = 0;
     player.z = 10 + Math.floor(index / 4) * 2.4;
+    player.spawnX = player.x;
+    player.spawnZ = player.z;
     player.yaw = 0;
     index++;
   }
@@ -335,7 +345,14 @@ function applySnapshot(payload) {
     }
     shardsActive = Array.isArray(payload.shards) ? [...payload.shards] : shardsActive;
     gameEndsAt = Date.now() + Math.max(0, Number(payload.timeLeft) || 0) * 1000;
-    eventName = payload.eventName || '';
+    const incomingEvent = payload.eventName || '';
+    const incomingSeed = Number(payload.eventSeed) || 0;
+    const incomingElapsed = Math.max(0, Number(payload.eventElapsed) || 0);
+    if (incomingEvent !== eventName || incomingSeed !== eventSeed) {
+      eventStartedAt = incomingEvent ? Date.now() - incomingElapsed : 0;
+      eventSeed = incomingSeed;
+    }
+    eventName = incomingEvent;
     eventEndsAt = Date.now() + (Number(payload.eventRemaining) || 0);
     updateEventBanner();
   } else if (payload.phase === 'lobby') {
@@ -347,15 +364,29 @@ function applySnapshot(payload) {
 }
 
 function chooseEvent() {
-  const events = ['REVERSE','LOW_GRAVITY','SUPER_SPEED','SCREEN_GLITCH','BIG_HEAD'];
+  const events = [
+    'WALLS_RISE','SLIDING_GATES','POPUP_PLATFORMS','FLOOR_HOLES',
+    'ICE_FLOOR','CRYSTAL_SHIFT','WIND_TUNNEL','DARK_MAZE',
+    'REVERSE','LOW_GRAVITY','SUPER_SPEED','SCREEN_GLITCH','BIG_HEAD'
+  ];
   eventName = events[Math.floor(Math.random() * events.length)];
-  eventEndsAt = Date.now() + 8000;
-  nextEventAt = Date.now() + 18000;
+  eventStartedAt = Date.now();
+  eventSeed = Math.floor(Math.random() * 0x7fffffff);
+  eventEndsAt = Date.now() + 9000;
+  nextEventAt = Date.now() + 14500 + Math.random() * 3500;
   updateEventBanner();
   showToast(eventLabels[eventName] || 'A REALIDADE DEU UMA ESCORREGADA.');
 }
 
 const eventLabels = {
+  WALLS_RISE: '🧱 PAREDES SURGIRAM! O MAPA FOI DIVIDIDO!',
+  SLIDING_GATES: '🚧 PORTÕES MÓVEIS! ENCONTRE UMA PASSAGEM!',
+  POPUP_PLATFORMS: '🟪 PLATAFORMAS SUBINDO DO CHÃO!',
+  FLOOR_HOLES: '🕳️ BURACOS ABERTOS! NÃO CAIA NELES!',
+  ICE_FLOOR: '🧊 GELO NO MAPA! CUIDADO COM A DERRAPAGEM!',
+  CRYSTAL_SHIFT: '💎 CAMPO DE CRISTAIS GIRANDO!',
+  WIND_TUNNEL: '🌪️ TÚNEIS DE VENTO EMPURRANDO TODO MUNDO!',
+  DARK_MAZE: '🌑 LABIRINTO ESCURO! O MAPA MUDOU!',
   REVERSE: '🔄 CONTROLES INVERTIDOS!',
   LOW_GRAVITY: '🌙 GRAVIDADE DE GELATINA!',
   SUPER_SPEED: '⚡ VELOCIDADE ABSURDA!',
@@ -387,12 +418,31 @@ function updateLocalPlayer(dt) {
   const player = network.players.get(network.localId);
   if (!player) return;
   let {x,z} = getMoveInput();
-  const eventActive = eventEndsAt > Date.now();
+  const now = Date.now();
+  const eventActive = eventEndsAt > now;
+  const eventElapsed = eventStartedAt ? (now - eventStartedAt) / 1000 : 0;
   if (eventActive && eventName === 'REVERSE') { x *= -1; z *= -1; }
+  if (eventActive && eventName === 'ICE_FLOOR') {
+    iceMomentumX = iceMomentumX * .88 + x * .12;
+    iceMomentumZ = iceMomentumZ * .88 + z * .12;
+    x = x * .38 + iceMomentumX * .62;
+    z = z * .38 + iceMomentumZ * .62;
+  } else {
+    iceMomentumX = x;
+    iceMomentumZ = z;
+  }
+  if (eventActive && eventName === 'WIND_TUNNEL') {
+    x += Math.cos(eventElapsed * 1.25) * .28;
+    z += Math.sin(eventElapsed * 1.1) * .24;
+  }
+  const length = Math.hypot(x,z);
+  if (length > 1) { x /= length; z /= length; }
   let speed = (keys.ShiftLeft || keys.ShiftRight || touchSprint) ? 10.4 : 7.4;
   if (eventActive && eventName === 'SUPER_SPEED') speed *= 1.55;
-  player.x = Math.max(-15.8, Math.min(15.8, player.x + x * speed * dt));
-  player.z = Math.max(-15.8, Math.min(15.8, player.z + z * speed * dt));
+  const nextX = Math.max(-15.8, Math.min(15.8, player.x + x * speed * dt));
+  const nextZ = Math.max(-15.8, Math.min(15.8, player.z + z * speed * dt));
+  if (!isMapBlocked(nextX, player.z, eventActive ? eventName : '', eventElapsed, player.y, eventSeed)) player.x = nextX;
+  if (!isMapBlocked(player.x, nextZ, eventActive ? eventName : '', eventElapsed, player.y, eventSeed)) player.z = nextZ;
   const jumpInput = jumpQueued || keys.Space || keys.Numpad0 || touchJump;
   if (jumpInput && player.y <= .001) {
     localVelocityY = eventActive && eventName === 'LOW_GRAVITY' ? 10.2 : 8.6;
@@ -409,14 +459,39 @@ function hostGameTick(now) {
   if (!network || network.role !== 'host' || network.phase !== 'playing') return;
   if (now >= gameEndsAt) { finishMatch(); return; }
   if (now >= nextEventAt) chooseEvent();
-  if (eventName && now >= eventEndsAt) { eventName = ''; eventEndsAt = 0; updateEventBanner(); }
+  if (eventName && now >= eventEndsAt) {
+    eventName = ''; eventEndsAt = 0; eventStartedAt = 0; eventSeed = 0;
+    updateEventBanner();
+  }
+
+  const activeEvent = eventEndsAt > now ? eventName : '';
+  const eventElapsed = eventStartedAt ? (now - eventStartedAt) / 1000 : 0;
+  for (const player of network.players.values()) {
+    if (activeEvent === 'FLOOR_HOLES' && isInMapHazard(player.x, player.z, activeEvent)) {
+      const lastHit = hazardCooldowns.get(player.id) || 0;
+      if (now - lastHit > 1300) {
+        player.x = Number.isFinite(player.spawnX) ? player.spawnX : 0;
+        player.z = Number.isFinite(player.spawnZ) ? player.spawnZ : 10;
+        player.y = 0;
+        player.score = Math.max(0, (player.score || 0) - 1);
+        hazardCooldowns.set(player.id, now);
+        if (player.id === network.localId) showToast('Você caiu! Perdeu 1 fragmento e voltou ao início.');
+      }
+    }
+    if (activeEvent && isMapBlocked(player.x, player.z, activeEvent, eventElapsed, player.y, eventSeed)) {
+      player.x = Number.isFinite(player.spawnX) ? player.spawnX : 0;
+      player.z = Number.isFinite(player.spawnZ) ? player.spawnZ : 10;
+      player.y = 0;
+    }
+  }
 
   for (let i=0;i<SHARDS.length;i++) {
     if (!shardsActive[i]) continue;
-    const shard = SHARDS[i];
+    const base = SHARDS[i];
+    const shard = getShardPosition(base.x, base.z, activeEvent, eventSeed);
     for (const player of network.players.values()) {
       const dx = player.x - shard.x, dz = player.z - shard.z;
-      if (dx*dx + dz*dz < 1.7 && player.y < 2.2) {
+      if (dx*dx + dz*dz < SHARD_PICKUP_DISTANCE_SQ && player.y < 1.15) {
         shardsActive[i] = false;
         player.score = (player.score || 0) + 1;
         if (player.score >= SHARD_GOAL) { finishMatch(); return; }
@@ -433,7 +508,7 @@ function hostGameTick(now) {
 function finishMatch() {
   if (!network || network.phase !== 'playing') return;
   network.phase = 'result';
-  eventName = ''; eventEndsAt = 0;
+  eventName = ''; eventEndsAt = 0; eventStartedAt = 0; eventSeed = 0;
   const ranking = network.listPlayers().sort((a,b) => (b.score || 0) - (a.score || 0));
   const winner = ranking[0];
   const result = { winner: winner?.name || 'Ninguém', ranking };
@@ -465,11 +540,11 @@ function returnToLobby() {
     network.phase = 'lobby';
     let index = 0;
     for (const player of network.players.values()) {
-      player.score = 0; player.x = (index % 4 - 1.5) * 2.4; player.y = 0; player.z = 10 + Math.floor(index / 4) * 2.2; index++;
+      player.score = 0; player.x = (index % 4 - 1.5) * 2.4; player.y = 0; player.z = 10 + Math.floor(index / 4) * 2.2; player.spawnX = player.x; player.spawnZ = player.z; index++;
     }
     shardsActive = SHARDS.map(() => true);
-    eventName = ''; eventEndsAt = 0;
-    network.sendSnapshot({ phase:'lobby', players:network.listPlayers(), shards:[], timeLeft:90, eventName:'', eventRemaining:0 });
+    eventName = ''; eventEndsAt = 0; eventStartedAt = 0; eventSeed = 0;
+    network.sendSnapshot({ phase:'lobby', players:network.listPlayers(), shards:[], timeLeft:90, eventName:'', eventSeed:0, eventElapsed:0, eventRemaining:0 });
     showScreen('lobby'); renderLobby();
   } else {
     showToast('Aguarde o anfitrião voltar ao lobby.');
@@ -481,7 +556,9 @@ function updateHud() {
   const players = network.listPlayers();
   const me = network.players.get(network.localId);
   $('my-score').textContent = me?.score || 0;
-  $('game-player-count').textContent = `${players.length}/8`;
+  const shardsLeft = shardsActive.reduce((count, active) => count + (active ? 1 : 0), 0);
+  $('shards-left').textContent = String(shardsLeft);
+  $('game-player-count') = `${players.length}/8`;
   const remaining = Math.max(0, Math.ceil((gameEndsAt - Date.now()) / 1000));
   $('game-timer').textContent = `${String(Math.floor(remaining / 60)).padStart(2,'0')}:${String(remaining % 60).padStart(2,'0')}`;
   const list = $('game-score-list'); list.replaceChildren();
@@ -537,7 +614,11 @@ function renderLoop(now) {
     }
   }
   hostGameTick(Date.now());
-  if (world) world.update(dt, network.listPlayers(), network.localId, shardsActive, eventName && eventEndsAt > Date.now() ? eventName : '');
+  if (world) {
+    const activeEvent = eventName && eventEndsAt > Date.now() ? eventName : '';
+    const eventElapsed = eventStartedAt ? Math.max(0, (Date.now() - eventStartedAt) / 1000) : 0;
+    world.update(dt, network.listPlayers(), network.localId, shardsActive, activeEvent, eventElapsed, eventSeed);
+  }
   if (now - lastHudAt > 120) { lastHudAt = now; updateHud(); updateEventBanner(); }
 }
 

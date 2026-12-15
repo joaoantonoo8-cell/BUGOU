@@ -1,8 +1,8 @@
-# BUGOU?! — V2 (3D Multiplayer)
+# BUGOU?! — V2.1 (3D Multiplayer)
 
 Jogo de navegador 3D para **2 a 8 pessoas**, com telas separadas para perfil/menu, lobby e partida. Não usa Firebase, banco de dados, cadastro, compras ou APIs pagas.
 
-## O que mudou nesta V2
+## O que mudou nesta V2.1
 
 - **Menu separado:** perfil, nome, escolha de avatar, criar sala e entrar por código.
 - **Lobby separado da partida:** lista de participantes, código para compartilhar, indicador de anfitrião e botão de iniciar liberado somente com 2–8 pessoas.
@@ -11,7 +11,12 @@ Jogo de navegador 3D para **2 a 8 pessoas**, com telas separadas para perfil/men
 - **Nomes exclusivos na sala:** o anfitrião valida os nomes sem diferenciar maiúsculas/minúsculas. Se alguém já estiver usando o nome, o segundo jogador recebe uma mensagem e precisa escolher outro.
 - **Perfil editável:** nome e avatar podem ser alterados no lobby; o perfil também fica salvo localmente neste dispositivo.
 - **Celular:** layout responsivo, analógico virtual, botão de pulo e botão de corrida. No PC, use WASD/setas, espaço e Shift.
-- **Eventos aleatórios:** controles invertidos, gravidade baixa, supervelocidade, falha visual e cabeças gigantes (evento visual/temático).
+- **42 fragmentos no mapa** (antes eram 14); a meta passou para 22 pontos. A rodada dura 90 segundos; se o tempo acabar, vence quem estiver na frente.
+- **Coleta mais precisa:** é necessário chegar bem mais perto do cristal; pegar fragmentos durante um salto também ficou mais restrito.
+- **13 eventos aleatórios:** paredes que sobem, portões que deslizam, plataformas que emergem, buracos no chão, piso escorregadio, cristais que mudam de lugar, túneis de vento, labirinto escuro, controles invertidos, gravidade baixa, supervelocidade, falha visual e personagens gigantes.
+- **Mudanças reais no cenário:** os eventos de paredes, portões, plataformas e labirinto criam obstáculos 3D com colisão; os buracos reposicionam o jogador e retiram um ponto; o campo de cristais muda a posição dos itens.
+- **Sincronização de eventos:** o anfitrião envia o evento ativo e seu tempo decorrido para os participantes, para que cenário e regras acompanhem a mesma rodada.
+- **Desempenho:** os novos 42 cristais reutilizam materiais e não criam uma luz dinâmica individual por item, reduzindo o custo no celular.
 
 ## Como executar localmente
 
