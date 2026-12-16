@@ -15,7 +15,7 @@
 @media(pointer:coarse){.mobile-controls{display:flex}.game-hint{display:none}}
 
 
-/* V2.2 mobile input reliability */
+/* Mobile input reliability. */
 html, body { overscroll-behavior: none; }
 #game-canvas { -webkit-tap-highlight-color: transparent; }
 .mobile-controls {
@@ -39,4 +39,60 @@ html, body { overscroll-behavior: none; }
 @media (max-width: 760px) {
   .game-screen { height: 100dvh; }
   .mobile-controls { bottom: max(20px, env(safe-area-inset-bottom)); }
+}
+
+/* V2.3 input layer: visible click-and-hold controls for mouse and keyboard users. */
+.pc-controls {
+  display: none;
+  position: absolute;
+  z-index: 24;
+  left: 22px;
+  bottom: 20px;
+  align-items: flex-end;
+  gap: 18px;
+  pointer-events: auto;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: none;
+}
+.pc-dpad {
+  display: grid;
+  grid-template-columns: repeat(3, 42px);
+  grid-template-rows: repeat(2, 42px);
+  gap: 5px;
+}
+.pc-dpad button {
+  border: 1px solid rgba(180,215,255,.28);
+  border-radius: 11px;
+  color: #eafaff;
+  background: rgba(10,17,39,.82);
+  box-shadow: 0 5px 17px rgba(0,0,0,.28), inset 0 1px rgba(255,255,255,.08);
+  font-size: 17px;
+  font-weight: 900;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.pc-dpad button[data-direction="up"] { grid-column: 2; grid-row: 1; }
+.pc-dpad button[data-direction="left"] { grid-column: 1; grid-row: 2; }
+.pc-dpad button[data-direction="down"] { grid-column: 2; grid-row: 2; }
+.pc-dpad button[data-direction="right"] { grid-column: 3; grid-row: 2; }
+.pc-dpad button:active, .pc-dpad button.pressed { background: rgba(83,220,210,.32); border-color: rgba(99,241,220,.7); transform: scale(.94); }
+.pc-actions { display: flex; gap: 9px; align-items: flex-end; }
+.pc-controls .touch-action { width: 58px; height: 58px; pointer-events: auto; }
+.game-map-pill { display: inline-flex; margin-top: 7px; padding: 4px 7px; border-radius: 999px; color: #9df4e8; background: rgba(99,241,220,.09); border: 1px solid rgba(99,241,220,.24); font-size: 8px; letter-spacing: 1.2px; font-weight: 900; max-width: 190px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+button, .avatar-option, .text-button, .game-leave-button { -webkit-tap-highlight-color: transparent; }
+@media (pointer: fine) and (min-width: 761px) {
+  .pc-controls { display: flex; }
+  .mobile-controls { display: none !important; }
+}
+@media (pointer: coarse), (max-width: 760px) {
+  .pc-controls { display: none !important; }
+  .mobile-controls { display: flex; }
+}
+@media (max-width: 460px) {
+  .game-topbar { align-items: flex-start; }
+  .game-brand-box { max-width: 42vw; }
+  .game-timer-box { min-width: 104px; }
+  .game-map-pill { max-width: 34vw; }
 }

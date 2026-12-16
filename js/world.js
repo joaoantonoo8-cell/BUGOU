@@ -1,4 +1,4 @@
-import { SHARD_POSITIONS, EVENT_BOXES, HOLE_POSITIONS, getEventBoxes, getShardPosition } from './map-data.js';
+import { SHARD_POSITIONS, EVENT_BOXES, HOLE_POSITIONS, TELEPORT_PADS, MAPS, getEventBoxes, getShardPosition } from './map-data.js?v=2.3.0';
 
 const THREE = await (async () => {
   try { return await import('https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js'); }
@@ -20,12 +20,14 @@ const mat = (color, roughness = .55, metalness = .12, emissive = 0x000000, inten
   new THREE.MeshStandardMaterial({ color, roughness, metalness, emissive, emissiveIntensity: intensity });
 
 export class BugouWorld {
-  constructor(canvas) {
+  constructor(canvas, mapId = 'neon') {
     this.canvas = canvas;
+    this.mapId = 'neon';
+    this.themeGroup = null;
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(0x080c1a);
     this.scene.fog = new THREE.Fog(0x080c1a, 32, 83);
-    this.camera = new THREE.PerspectiveCamera(52, 1, .1, 160);
+    this.camera = new THREE.PerspectiveCamera(this.isMobile() ? 61 : 52, 1, .1, 180);
     this.camera.position.set(0, 11, 15);
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: !this.isMobile(), alpha: false, powerPreference: this.isMobile() ? 'low-power' : 'high-performance' });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, this.isMobile() ? 1 : 1.6));
@@ -47,6 +49,7 @@ export class BugouWorld {
     this.eventName = '';
     this.buildLights();
     this.buildArena();
+    this.setMap(mapId);
     this.buildEventVisuals();
     this.buildShards();
     this.buildAtmosphere();
@@ -80,9 +83,9 @@ export class BugouWorld {
 
   buildArena() {
     const floor = new THREE.Mesh(new THREE.BoxGeometry(36, .8, 36), mat(0x151d38, .68, .34));
-    floor.position.y = -.55; floor.receiveShadow = true; this.scene.add(floor);
+    floor.position.y = -.55; floor.receiveShadow = true; this.scene.add(floor); this.floorMesh = floor;
     const inset = new THREE.Mesh(new THREE.BoxGeometry(33.2, .05, 33.2), mat(0x1b2746, .45, .4));
-    inset.position.y = -.1; this.scene.add(inset);
+    inset.position.y = -.1; this.scene.add(inset); this.insetMesh = inset;
 
     const grid = new THREE.GridHelper(34, 34, 0x54e8dd, 0x303d62);
     grid.position.y = -.055; grid.material.transparent = true; grid.material.opacity = .36; this.scene.add(grid);
@@ -142,11 +145,103 @@ export class BugouWorld {
     }
   }
 
+  setMap(mapId = 'neon') {
+    const selected = MAPS[mapId] ? mapId : 'neon';
+    if (this.mapId === selected && this.themeGroup) return;
+    if (this.themeGroup) {
+      this.scene.remove(this.themeGroup);
+      this.themeGroup.traverse(object => {
+        object.geometry?.dispose();
+        if (object.material) {
+          if (Array.isArray(object.material)) object.material.forEach(material => material.dispose());
+          else object.material.dispose();
+        }
+      });
+    }
+    this.mapId = selected;
+    const theme = MAPS[selected];
+    this.scene.background.setHex(theme.background);
+    this.scene.fog.color.setHex(theme.fog);
+    this.floorMesh.material.color.setHex(theme.floor);
+    this.insetMesh.material.color.setHex(theme.inset);
+    this.themeGroup = new THREE.Group();
+    const solid = color => mat(color, .38, .32, color, .42);
+    const glow = color => new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: 1.35, roughness: .22, metalness: .28 });
+    const addMesh = (geometry, material, x, y, z, scale = null, rotation = null) => {
+      const mesh = new THREE.Mesh(geometry, material);
+      mesh.position.set(x,y,z);
+      if (scale) mesh.scale.set(...scale);
+      if (rotation) mesh.rotation.set(...rotation);
+      mesh.castShadow = this.renderer.shadowMap.enabled;
+      mesh.receiveShadow = true;
+      this.themeGroup.add(mesh);
+      return mesh;
+    };
+    if (selected === 'toxic') {
+      const trunk = solid(0x66523e), cap = solid(0x68b951), capGlow = glow(theme.accent);
+      for (let i=0;i<8;i++) {
+        const a = i / 8 * Math.PI * 2;
+        const x = Math.cos(a) * 13.2, z = Math.sin(a) * 13.2;
+        addMesh(new THREE.CylinderGeometry(.2,.33,1.65,7), trunk, x,.78,z);
+        addMesh(new THREE.SphereGeometry(.95,10,8), i%2 ? cap : capGlow, x,1.85,z,[1,.6,1]);
+        addMesh(new THREE.SphereGeometry(.18,8,6), glow(0xc7ff76), x-.34,1.88,z-.38);
+      }
+      for (const [x,z] of [[-5,-11],[6,-10],[-11,5],[10,7]]) {
+        const pool = addMesh(new THREE.CylinderGeometry(2.05,2.05,.035,32), new THREE.MeshBasicMaterial({ color:0x6afc8c, transparent:true, opacity:.36 }), x,.015,z);
+        pool.rotation.y = .2;
+        addMesh(new THREE.TorusGeometry(2.05,.06,7,36), glow(0x91ff78),x,.04,z,[1,1,.82]);
+      }
+    } else if (selected === 'candy') {
+      const stripeA = solid(0xff79b5), stripeB = solid(0x77dcff), white = solid(0xfff1d9);
+      for (let i=0;i<10;i++) {
+        const a=i/10*Math.PI*2, x=Math.cos(a)*14.3, z=Math.sin(a)*14.3;
+        addMesh(new THREE.CylinderGeometry(.24,.3,3.6,10), i%2?stripeA:stripeB,x,1.8,z);
+        addMesh(new THREE.TorusGeometry(.42,.085,8,24), white,x,2.15,z,[1,1,1],[Math.PI/2,0,0]);
+        addMesh(new THREE.SphereGeometry(.35,10,8), glow(i%2?theme.accent:theme.accent2),x,3.72,z);
+      }
+      for (const x of [-9,9]) {
+        const gear = addMesh(new THREE.TorusGeometry(2.05,.18,8,12), glow(theme.accent),x,1.8,-11,[1,1,1],[Math.PI/2,0,0]);
+        gear.name='factory-gear';
+        for (let i=0;i<8;i++) {
+          const a=i/8*Math.PI*2;
+          addMesh(new THREE.BoxGeometry(.4,.55,.55),white,x+Math.cos(a)*2.1,1.8+Math.sin(a)*2.1,-11);
+        }
+      }
+    } else if (selected === 'crystal') {
+      const crystalA=glow(theme.accent), crystalB=glow(theme.accent2), base=solid(0x34466d);
+      for (let i=0;i<12;i++) {
+        const a=i/12*Math.PI*2, x=Math.cos(a)*13.6,z=Math.sin(a)*13.6,h=2.2+(i%4)*.55;
+        addMesh(new THREE.CylinderGeometry(.12,.72,h,6,1),base,x,h/2,z,[1,1,1],[0,a,0]);
+        addMesh(new THREE.ConeGeometry(.72,h,6),i%2?crystalA:crystalB,x,h+.2,z,[.8,1,.8],[0,a,0]);
+      }
+      for (const [x,z] of [[-7,-7],[7,-7],[-7,7],[7,7]]) {
+        addMesh(new THREE.CylinderGeometry(1.25,1.55,.5,6),base,x,.18,z,[1,1,1],[0,.3,0]);
+        addMesh(new THREE.OctahedronGeometry(1.12,1),glow(theme.accent2),x,1.15,z,[.85,1.7,.85],[.2,.4,.1]);
+      }
+    } else {
+      const trim=glow(theme.accent), trim2=glow(theme.accent2);
+      for (let i=0;i<6;i++) {
+        const a=i/6*Math.PI*2, x=Math.cos(a)*13.6, z=Math.sin(a)*13.6;
+        addMesh(new THREE.TorusGeometry(1.25,.075,8,32),i%2?trim:trim2,x,2.3,z,[1,1,1],[Math.PI/2,0,0]);
+        addMesh(new THREE.BoxGeometry(.65,.65,.65),solid(0x293a61),x,1.05,z,[1,1,1],[.35,.35,.35]);
+      }
+    }
+    this.scene.add(this.themeGroup);
+    const shardColor = theme.shard;
+    for (const shard of this.shards || []) {
+      if (shard.gem.material?.color) shard.gem.material.color.setHex(shardColor);
+      if (shard.gem.material?.emissive) shard.gem.material.emissive.setHex(shardColor);
+      shard.halo.material.color.setHex(shardColor);
+      shard.glow.material.color.setHex(shardColor);
+    }
+  }
+
   buildShards() {
     // One shared material and lightweight mesh accents keep 42 collectibles mobile-friendly.
-    const shardMaterial = new THREE.MeshStandardMaterial({ color: 0x9bfff0, roughness: .18, metalness: .4, emissive: 0x22cdbb, emissiveIntensity: 2.15 });
-    const haloMaterial = new THREE.MeshBasicMaterial({ color: 0x57f2df, transparent: true, opacity: .7 });
-    const glowMaterial = new THREE.MeshBasicMaterial({ color: 0x39ead7, transparent: true, opacity: .28 });
+    const shardColor = MAPS[this.mapId]?.shard || 0x9bfff0;
+    const shardMaterial = new THREE.MeshStandardMaterial({ color: shardColor, roughness: .18, metalness: .4, emissive: shardColor, emissiveIntensity: 1.6 });
+    const haloMaterial = new THREE.MeshBasicMaterial({ color: shardColor, transparent: true, opacity: .7 });
+    const glowMaterial = new THREE.MeshBasicMaterial({ color: shardColor, transparent: true, opacity: .28 });
     SHARD_POSITIONS.forEach(([x,z], index) => {
       const gem = new THREE.Mesh(new THREE.OctahedronGeometry(.4, 1), shardMaterial);
       gem.position.set(x, .95, z); gem.castShadow = this.renderer.shadowMap.enabled;
@@ -164,7 +259,8 @@ export class BugouWorld {
       WALLS_RISE: 0xff5f9f,
       SLIDING_GATES: 0x69e9ff,
       POPUP_PLATFORMS: 0xa48cff,
-      DARK_MAZE: 0x596aa6
+      DARK_MAZE: 0x596aa6, MOVING_ISLANDS: 0x9bceff, LASER_SWEEP: 0x5df7ff,
+      PULSE_PILLARS: 0xffc66d, RING_CLOSING: 0xff719d, FALLING_BLOCKS: 0xb48cff
     };
     for (const [eventName, definitions] of Object.entries(EVENT_BOXES)) {
       const group = new THREE.Group();
@@ -220,6 +316,20 @@ export class BugouWorld {
       base.position.set(x,.24,0); wind.add(base);
     }
     wind.visible = false; this.scene.add(wind); this.eventDecorations.set('WIND_TUNNEL', wind);
+
+    const portals = new THREE.Group();
+    TELEPORT_PADS.forEach((pad, index) => {
+      const padColor = index ? 0xff79b5 : 0x65f4df;
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(1.18,.12,10,40), new THREE.MeshStandardMaterial({ color:padColor, emissive:padColor, emissiveIntensity:1.7, metalness:.45, roughness:.2 }));
+      ring.rotation.x=Math.PI/2; ring.position.set(pad.x,.25,pad.z); portals.add(ring);
+      const disc = new THREE.Mesh(new THREE.CylinderGeometry(.92,.92,.055,32), new THREE.MeshBasicMaterial({ color:padColor, transparent:true, opacity:.23 }));
+      disc.position.set(pad.x,.05,pad.z); portals.add(disc);
+      for (let i=0;i<3;i++) {
+        const orbit = new THREE.Mesh(new THREE.TorusGeometry(.52+i*.18,.025,6,28), new THREE.MeshBasicMaterial({ color:padColor, transparent:true, opacity:.8-i*.16 }));
+        orbit.rotation.x=Math.PI/2; orbit.position.set(pad.x,.3+i*.12,pad.z); portals.add(orbit);
+      }
+    });
+    portals.visible=false; this.scene.add(portals); this.eventDecorations.set('TELEPORT_PADS',portals);
   }
 
   updateMapEvent(eventName, elapsedSeconds, eventSeed = 0) {
@@ -243,12 +353,14 @@ export class BugouWorld {
     });
     const windGroup = this.eventDecorations.get('WIND_TUNNEL');
     if (windGroup?.visible) windGroup.children.forEach((mesh, index) => { if (mesh.geometry.type === 'TorusGeometry') mesh.rotation.x += .018 * (index % 2 ? -1 : 1); });
+    const portalGroup=this.eventDecorations.get('TELEPORT_PADS');
+    if (portalGroup?.visible) portalGroup.children.forEach((mesh,index)=>{ if(mesh.geometry.type==='TorusGeometry') mesh.rotation.z += .012 * (index%2 ? -1 : 1); });
     if (eventName === 'DARK_MAZE') {
       this.scene.fog.color.set(0x030611); this.scene.fog.near = 7; this.scene.fog.far = 39;
     } else if (eventName === 'SCREEN_GLITCH') {
       this.scene.fog.color.setHSL((performance.now() * .00025) % 1, .56, .12); this.scene.fog.near = 32; this.scene.fog.far = 83;
     } else {
-      this.scene.fog.color.set(0x080c1a); this.scene.fog.near = 32; this.scene.fog.far = 83;
+      this.scene.fog.color.setHex(MAPS[this.mapId]?.fog || 0x080c1a); this.scene.fog.near = 32; this.scene.fog.far = 83;
     }
   }
 
@@ -353,24 +465,46 @@ export class BugouWorld {
       add(new THREE.SphereGeometry(.04,8,8), darkMaterial, [.22,1.16,-.63]);
     }
 
-    // A small colored identity ring remains visible from the camera.
+    // Shared studio-style details make the avatars feel like small Blender-made toys.
+    const jointMaterial = mat(0x202a45,.3,.38,0x101b38,.28);
+    const shoeMaterial = mat(0x11182b,.28,.32,0x070c1a,.08);
+    const trimMaterial = new THREE.MeshStandardMaterial({ color:baseColor, metalness:.58, roughness:.2, emissive:baseColor, emissiveIntensity:.22 });
+    for (const side of [-1,1]) {
+      add(new THREE.CapsuleGeometry(.115,.34,4,8), bodyMaterial, [side*.53,.91,0], [1,1,1], [0,0,side*.22]);
+      add(new THREE.SphereGeometry(.16,10,8), trimMaterial, [side*.53,.66,0]);
+      add(new THREE.CapsuleGeometry(.13,.28,4,8), jointMaterial, [side*.22,.29,0]);
+      add(new THREE.BoxGeometry(.3,.17,.4), shoeMaterial, [side*.22,.12,-.035]);
+      add(new THREE.BoxGeometry(.28,.055,.42), trimMaterial, [side*.22,.205,-.035]);
+    }
+    add(new THREE.BoxGeometry(.42,.36,.28), jointMaterial, [0,1.02,.49]);
+    add(new THREE.BoxGeometry(.34,.12,.08), trimMaterial, [0,1.12,.64]);
+    add(new THREE.SphereGeometry(.12,10,8), new THREE.MeshBasicMaterial({color:0xffe17b}), [0,.96,-.48]);
+
+    // Floor ring and an always-facing nameplate, rendered above the character.
     const ring = new THREE.Mesh(new THREE.TorusGeometry(.64,.035,7,32), new THREE.MeshBasicMaterial({ color: baseColor }));
     ring.rotation.x = Math.PI/2; ring.position.y = .11; group.add(ring);
 
-    const labelCanvas = document.createElement('canvas'); labelCanvas.width = 320; labelCanvas.height = 84;
+    const labelCanvas = document.createElement('canvas'); labelCanvas.width = 512; labelCanvas.height = 128;
     const context = labelCanvas.getContext('2d');
-    context.fillStyle = 'rgba(5,8,20,.78)';
-    context.beginPath(); context.roundRect(4,8,312,68,18); context.fill();
-    context.strokeStyle = 'rgba(160,220,240,.34)'; context.lineWidth = 2; context.stroke();
-    context.font = '700 31px DM Sans, sans-serif'; context.textAlign = 'center'; context.textBaseline = 'middle'; context.fillStyle = '#f4fbff';
-    let displayName = String(player.name || 'Jogador');
-    while (context.measureText(displayName).width > 280 && displayName.length > 4) displayName = `${displayName.slice(0,-2)}…`;
-    context.fillText(displayName, 160, 43);
-    const labelTexture = new THREE.CanvasTexture(labelCanvas);
-    labelTexture.colorSpace = THREE.SRGBColorSpace;
-    const label = new THREE.Sprite(new THREE.SpriteMaterial({ map: labelTexture, transparent: true, depthTest: false }));
-    label.scale.set(2.6,.68,1); label.position.y = 2.55; group.add(label);
-    group.userData = { avatar: avatarId, name: player.name, labelTexture };
+    const roundRect = (ctx,x,y,w,h,r) => {
+      const radius=Math.min(r,w/2,h/2);
+      ctx.beginPath(); ctx.moveTo(x+radius,y); ctx.lineTo(x+w-radius,y); ctx.quadraticCurveTo(x+w,y,x+w,y+radius);
+      ctx.lineTo(x+w,y+h-radius); ctx.quadraticCurveTo(x+w,y+h,x+w-radius,y+h); ctx.lineTo(x+radius,y+h);
+      ctx.quadraticCurveTo(x,y+h,x,y+h-radius); ctx.lineTo(x,y+radius); ctx.quadraticCurveTo(x,y,x+radius,y); ctx.closePath();
+    };
+    context.shadowColor='rgba(0,0,0,.55)'; context.shadowBlur=16;
+    context.fillStyle='rgba(5,9,24,.9)'; roundRect(context,8,12,496,104,25); context.fill(); context.shadowBlur=0;
+    context.strokeStyle=`#${baseColor.toString(16).padStart(6,'0')}`; context.lineWidth=4; roundRect(context,8,12,496,104,25); context.stroke();
+    context.fillStyle='#93a8cb'; context.font='700 18px Arial, sans-serif'; context.textAlign='center'; context.textBaseline='middle';
+    context.fillText('JOGADOR',256,38);
+    context.fillStyle='#ffffff'; context.font='800 35px Arial, sans-serif';
+    let displayName=String(player.name || 'Jogador');
+    while(context.measureText(displayName).width>450 && displayName.length>4) displayName=`${displayName.slice(0,-2)}…`;
+    context.fillText(displayName,256,79);
+    const labelTexture=new THREE.CanvasTexture(labelCanvas); labelTexture.colorSpace=THREE.SRGBColorSpace; labelTexture.anisotropy=2;
+    const label=new THREE.Sprite(new THREE.SpriteMaterial({map:labelTexture,transparent:true,depthTest:false,depthWrite:false,toneMapped:false}));
+    label.scale.set(3.15,.79,1); label.position.y=3.08; label.renderOrder=1000; group.add(label);
+    group.userData={avatar:avatarId,name:player.name,labelTexture,nameplate:label};
     return group;
   }
 
@@ -446,9 +580,10 @@ export class BugouWorld {
     this.decorations.forEach(item => { item.mesh.rotation.y += dt * item.spin; });
     const local = players.find(player => player.id === localId);
     if (local) {
-      const desired = new THREE.Vector3(local.x, 9.5 + local.y * .35, local.z + 12.8);
+      const mobile = this.isMobile();
+      const desired = new THREE.Vector3(local.x, (mobile ? 10.6 : 9.5) + local.y * .35, local.z + (mobile ? 15.2 : 12.8));
       this.camera.position.lerp(desired, Math.min(1, dt * 3.8));
-      this.localTarget.lerp(new THREE.Vector3(local.x, local.y + 1.05, local.z), Math.min(1, dt * 5));
+      this.localTarget.lerp(new THREE.Vector3(local.x, local.y + 1.22, local.z), Math.min(1, dt * 5));
       this.camera.lookAt(this.localTarget);
     }
     this.renderer.render(this.scene, this.camera);

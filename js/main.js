@@ -1,5 +1,5 @@
-import { MultiplayerRoom, cleanName } from './network.js';
-import { SHARD_POSITIONS, getShardPosition, isMapBlocked, isInMapHazard } from './map-data.js';
+import { MultiplayerRoom, cleanName } from './network.js?v=2.3.0';
+import { SHARD_POSITIONS, MAP_IDS, MAPS, TELEPORT_PADS, getShardPosition, isMapBlocked, isInMapHazard } from './map-data.js?v=2.3.0';
 const SHARDS = SHARD_POSITIONS.map(([x,z]) => ({x,z}));
 const avatarEmoji = { bot:'🤖', slime:'🟢', cat:'🐱', ghost:'👻', alien:'👽', cube:'🧊', fox:'🦊', orb:'🔮' };
 const avatarLabels = { bot:'Bot', slime:'Geleca', cat:'Gato', ghost:'Fantasma', alien:'Alien', cube:'Cubo', fox:'Raposa', orb:'Orbe' };
@@ -42,6 +42,7 @@ let eventName = '';
 let eventEndsAt = 0;
 let eventStartedAt = 0;
 let eventSeed = 0;
+let currentMapId = 'neon';
 let gameEndsAt = 0;
 let nextEventAt = 0;
 let lastSnapshotAt = 0;
@@ -52,6 +53,7 @@ let localVelocityY = 0;
 let iceMomentumX = 0;
 let iceMomentumZ = 0;
 const hazardCooldowns = new Map();
+const teleportCooldowns = new Map();
 let jumpQueued = false;
 let touchJump = false;
 let touchSprint = false;
@@ -232,6 +234,8 @@ function handleNetworkEvent(type, payload) {
     renderLobby();
   } else if (type === 'room-error') {
     setMessage('home-message', payload.message || 'Não foi possível entrar na sala.');
+  } else if (type === 'error') {
+    setMessage('home-message', payload.message || 'Ocorreu um erro na conexão.');
   } else if (type === 'host-left') {
     showToast(payload.message || 'O anfitrião encerrou a sala.');
     resetToHome(true);
@@ -286,25 +290,32 @@ function buildPayload() {
     timeLeft: Math.max(0, Math.ceil((gameEndsAt - Date.now()) / 1000)),
     eventName,
     eventSeed,
+    mapId: currentMapId,
     eventElapsed: eventName ? Math.max(0, Date.now() - eventStartedAt) : 0,
     eventRemaining: Math.max(0, eventEndsAt - Date.now())
   };
 }
 
-async function ensureWorld() {
-  if (world) return world;
-  const module = await import('./world.js');
-  world = new module.BugouWorld($('game-canvas'));
+async function ensureWorld(mapId = currentMapId) {
+  currentMapId = MAPS[mapId] ? mapId : 'neon';
+  if (world) {
+    world.setMap?.(currentMapId);
+    return world;
+  }
+  const module = await import('./world.js?v=2.3.0');
+  world = new module.BugouWorld($('game-canvas'), currentMapId);
   return world;
 }
 
 async function startMatch() {
-  if (!network || network.role !== 'host' || network.players.size < 2 || network.players.size > 8) return;
+  if (!network || network.role !== 'host') { showToast('Somente o anfitrião pode iniciar.'); return; }
+  if (network.players.size < 2 || network.players.size > 8) { showToast('A sala precisa ter de 2 a 8 jogadores.'); return; }
   shardsActive = SHARDS.map(() => true);
+  currentMapId = MAP_IDS[Math.floor(Math.random() * MAP_IDS.length)] || 'neon';
   eventName = ''; eventEndsAt = 0; eventStartedAt = 0; eventSeed = 0;
   gameEndsAt = Date.now() + ROUND_MS;
   nextEventAt = Date.now() + 6500;
-  hazardCooldowns.clear(); iceMomentumX = 0; iceMomentumZ = 0;
+  hazardCooldowns.clear(); teleportCooldowns.clear(); iceMomentumX = 0; iceMomentumZ = 0;
   let index = 0;
   for (const player of network.players.values()) {
     player.score = 0;
@@ -318,7 +329,7 @@ async function startMatch() {
   }
   localVelocityY = 0;
   try {
-    await ensureWorld();
+    await ensureWorld(currentMapId);
     world.resize();
   } catch (error) {
     showToast('Não foi possível carregar o motor 3D. Confira a internet e tente novamente.');
@@ -331,7 +342,8 @@ async function startMatch() {
   showScreen('game');
   network.startMatch(buildPayload());
   updateHud();
-  $('game-event-banner').textContent = 'CORRAM! COLETEM OS FRAGMENTOS!';
+  $('game-event-banner').textContent = `MAPA: ${MAPS[currentMapId]?.label || 'NEXUS NEON'} — CORRAM!`;
+  $('game-map-name').textContent = MAPS[currentMapId]?.label || 'NEXUS NEON';
   showToast('A PARTIDA COMEÇOU. NÃO CONFIE EM NADA!');
 }
 
@@ -341,7 +353,7 @@ function applySnapshot(payload) {
     const wasPlaying = gamePhase === 'game';
     if (!wasPlaying) {
       showScreen('game');
-      ensureWorld().then(renderer => renderer.resize()).catch(error => {
+      ensureWorld(payload.mapId || currentMapId).then(renderer => renderer.resize()).catch(error => {
         showToast('Não foi possível carregar os gráficos 3D neste dispositivo.');
         console.error(error);
       });
@@ -357,6 +369,7 @@ function applySnapshot(payload) {
     }
     eventName = incomingEvent;
     eventEndsAt = Date.now() + (Number(payload.eventRemaining) || 0);
+    $('game-map-name').textContent = MAPS[currentMapId]?.label || 'NEXUS NEON';
     updateEventBanner();
   } else if (payload.phase === 'lobby') {
     if (gamePhase !== 'lobby') showScreen('lobby');
@@ -370,13 +383,15 @@ function chooseEvent() {
   const events = [
     'WALLS_RISE','SLIDING_GATES','POPUP_PLATFORMS','FLOOR_HOLES',
     'ICE_FLOOR','CRYSTAL_SHIFT','WIND_TUNNEL','DARK_MAZE',
-    'REVERSE','LOW_GRAVITY','SUPER_SPEED','SCREEN_GLITCH','BIG_HEAD'
+    'REVERSE','LOW_GRAVITY','SUPER_SPEED','SCREEN_GLITCH','BIG_HEAD',
+    'MOVING_ISLANDS','LASER_SWEEP','PULSE_PILLARS','RING_CLOSING','FALLING_BLOCKS',
+    'TELEPORT_PADS','CRYSTAL_ORBIT'
   ];
   eventName = events[Math.floor(Math.random() * events.length)];
   eventStartedAt = Date.now();
   eventSeed = Math.floor(Math.random() * 0x7fffffff);
-  eventEndsAt = Date.now() + 9000;
-  nextEventAt = Date.now() + 14500 + Math.random() * 3500;
+  eventEndsAt = Date.now() + 10500;
+  nextEventAt = Date.now() + 16000 + Math.random() * 3500;
   updateEventBanner();
   showToast(eventLabels[eventName] || 'A REALIDADE DEU UMA ESCORREGADA.');
 }
@@ -394,12 +409,19 @@ const eventLabels = {
   LOW_GRAVITY: '🌙 GRAVIDADE DE GELATINA!',
   SUPER_SPEED: '⚡ VELOCIDADE ABSURDA!',
   SCREEN_GLITCH: '📺 A REALIDADE BUGOU!',
-  BIG_HEAD: '🫨 PERSONAGENS EM TAMANHO GIGANTE!'
+  BIG_HEAD: '🫨 PERSONAGENS EM TAMANHO GIGANTE!',
+  MOVING_ISLANDS: '🪨 ILHAS MÓVEIS! PASSE ENTRE AS PLATAFORMAS!',
+  LASER_SWEEP: '🔷 FEIXES DE ENERGIA CRUZANDO A ARENA!',
+  PULSE_PILLARS: '🗼 PILARES PULSANTES! OBSERVE O RITMO!',
+  RING_CLOSING: '⭕ A ARENA ESTÁ ENCOLHENDO!',
+  FALLING_BLOCKS: '📦 BLOCOS CAINDO! NÃO FIQUE PARADO!',
+  TELEPORT_PADS: '🌀 PORTAIS LIGADOS! ENTRE E SAIA EM OUTRO LUGAR!',
+  CRYSTAL_ORBIT: '💠 OS CRISTAIS ENTRARAM EM ÓRBITA!'
 };
 
 function updateEventBanner() {
   const active = eventName && eventEndsAt > Date.now();
-  $('game-event-banner').textContent = active ? eventLabels[eventName] : 'SEM BUGS. POR ENQUANTO.';
+  $('game-event-banner').textContent = active ? eventLabels[eventName] : `SEM BUGS. ${MAPS[currentMapId]?.label || 'NEXUS NEON'}. POR ENQUANTO.`;
   $('game-event-banner').classList.toggle('hot-event', Boolean(active));
   $('game-screen').classList.toggle('screen-glitch', eventName === 'SCREEN_GLITCH' && active);
 }
@@ -470,6 +492,19 @@ function hostGameTick(now) {
   const activeEvent = eventEndsAt > now ? eventName : '';
   const eventElapsed = eventStartedAt ? (now - eventStartedAt) / 1000 : 0;
   for (const player of network.players.values()) {
+    if (activeEvent === 'TELEPORT_PADS') {
+      const lastTeleport = teleportCooldowns.get(player.id) || 0;
+      if (now - lastTeleport > 1250) {
+        const padIndex = TELEPORT_PADS.findIndex(pad => (player.x - pad.x) ** 2 + (player.z - pad.z) ** 2 < 1.6 ** 2);
+        if (padIndex >= 0) {
+          const destination = TELEPORT_PADS[TELEPORT_PADS[padIndex].pair];
+          player.x = destination.x + (padIndex === 0 ? -1.8 : 1.8);
+          player.z = destination.z;
+          teleportCooldowns.set(player.id, now);
+          if (player.id === network.localId) showToast('PORTAL! Você atravessou a arena.');
+        }
+      }
+    }
     if (activeEvent === 'FLOOR_HOLES' && isInMapHazard(player.x, player.z, activeEvent)) {
       const lastHit = hazardCooldowns.get(player.id) || 0;
       if (now - lastHit > 1300) {
@@ -644,7 +679,6 @@ function setTouchButton(buttonId, setter) {
     const release = event => {
       if (!activePointers.delete(event.pointerId)) return;
       setPressed(activePointers.size > 0);
-      if (event.cancelable) event.preventDefault();
     };
     window.addEventListener('pointerup', release, { passive: false });
     window.addEventListener('pointercancel', release, { passive: false });
@@ -768,6 +802,50 @@ function installTouchControls() {
   base.addEventListener('contextmenu', event => event.preventDefault());
 }
 
+function installDesktopControls() {
+  const controls = $('pc-controls');
+  if (!controls) return;
+  const directions = new Map();
+  const refresh = () => {
+    let x = 0, z = 0;
+    for (const direction of directions.values()) { x += direction.x; z += direction.z; }
+    const length = Math.hypot(x, z);
+    input.x = length > 1 ? x / length : x;
+    input.z = length > 1 ? z / length : z;
+  };
+  controls.querySelectorAll('[data-direction]').forEach(button => {
+    const vectors = { up:{x:0,z:-1}, down:{x:0,z:1}, left:{x:-1,z:0}, right:{x:1,z:0} };
+    const direction = vectors[button.dataset.direction];
+    if (!direction) return;
+    const ownPointers = new Set();
+    button.addEventListener('pointerdown', event => {
+      if (event.pointerType === 'mouse' && event.button !== 0) return;
+      event.preventDefault();
+      directions.set(event.pointerId, direction);
+      ownPointers.add(event.pointerId);
+      refresh();
+      try { button.setPointerCapture(event.pointerId); } catch { /* window release remains active */ }
+      button.classList.add('pressed');
+    }, { passive:false });
+    const release = event => {
+      if (!directions.delete(event.pointerId)) return;
+      ownPointers.delete(event.pointerId);
+      refresh();
+      button.classList.toggle('pressed', ownPointers.size > 0);
+    };
+    window.addEventListener('pointerup', release);
+    window.addEventListener('pointercancel', release);
+    button.addEventListener('lostpointercapture', release);
+  });
+  const sprint = $('pc-sprint');
+  const jump = $('pc-jump');
+  if (sprint) setTouchButton('pc-sprint', value => { touchSprint = value; });
+  if (jump) setTouchButton('pc-jump', value => { if (value) jumpQueued = true; touchJump = value; });
+  const releaseAll = () => { directions.clear(); refresh(); controls.querySelectorAll('.pressed').forEach(button => button.classList.remove('pressed')); };
+  window.addEventListener('blur', releaseAll);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) releaseAll(); });
+}
+
 // Profile picker on the home screen.
 $('player-name').value = profile.name;
 $('player-name').addEventListener('input', updateProfilePreview);
@@ -796,12 +874,14 @@ $('return-lobby-btn').addEventListener('click', returnToLobby);
 $('profile-modal').addEventListener('click', event => { if (event.target === $('profile-modal')) closeProfileModal(); });
 
 window.addEventListener('keydown', event => {
+  if (gamePhase !== 'game') return;
   keys[event.code] = true;
   if (['Space','ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(event.code)) event.preventDefault();
-  if (event.code === 'Space' && !event.repeat) jumpQueued = true;
+  if ((event.code === 'Space' || event.code === 'Numpad0') && !event.repeat) jumpQueued = true;
 });
 window.addEventListener('keyup', event => { keys[event.code] = false; });
 window.addEventListener('blur', () => { Object.keys(keys).forEach(key => keys[key] = false); input.x = 0; input.z = 0; touchSprint = false; touchJump = false; });
 window.addEventListener('beforeunload', () => { try { network?.leave(); } catch {} });
 installTouchControls();
+installDesktopControls();
 requestAnimationFrame(renderLoop);
