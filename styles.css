@@ -41,7 +41,7 @@ html, body { overscroll-behavior: none; }
   .mobile-controls { bottom: max(20px, env(safe-area-inset-bottom)); }
 }
 
-/* V2.3 input layer: visible click-and-hold controls for mouse and keyboard users. */
+/* V2.5 input layer: visible click-and-hold controls for mouse and keyboard users. */
 .pc-controls {
   display: none;
   position: absolute;
@@ -96,3 +96,34 @@ button, .avatar-option, .text-button, .game-leave-button { -webkit-tap-highlight
   .game-timer-box { min-width: 104px; }
   .game-map-pill { max-width: 34vw; }
 }
+
+
+/* V2.5 abilities and reality-corruption effects. */
+.skill-action {
+  color: #d9c4ff;
+  border-color: rgba(190,145,255,.58);
+  background: radial-gradient(circle at 35% 25%, rgba(172,112,255,.43), rgba(16,19,49,.88));
+  box-shadow: 0 0 22px rgba(157,103,255,.18), inset 0 1px 4px rgba(255,255,255,.12);
+}
+.skill-action.cooldown { opacity: .68; filter: saturate(.55); }
+.skill-action:not(.cooldown) { animation: skillReady 2.4s ease-in-out infinite; }
+@keyframes skillReady { 0%,100% { box-shadow:0 0 10px rgba(157,103,255,.18),inset 0 1px 4px rgba(255,255,255,.12); } 50% { box-shadow:0 0 24px rgba(157,103,255,.48),inset 0 1px 4px rgba(255,255,255,.2); } }
+@keyframes corruptionFlash { 0%,100% { filter:none; } 14% { filter:hue-rotate(35deg) contrast(1.12); } 17% { filter:invert(.06) hue-rotate(-45deg); } 34% { filter:none; } 61% { filter:saturate(1.8) hue-rotate(85deg); } 64% { filter:none; } }
+.game-screen.screen-glitch canvas { animation:gameGlitch .18s steps(2) infinite, corruptionFlash 1.9s steps(1) infinite; }
+.game-screen.screen-glitch .game-event-banner { animation:gameGlitch .24s steps(2) infinite; text-shadow:2px 0 #ff3e8a,-2px 0 #52edff; }
+.pc-actions { gap:7px; }
+.pc-controls .skill-action { width:58px; height:58px; }
+@media (max-width: 520px) {
+  .mobile-controls { padding:0 10px; }
+  .mobile-action-buttons { gap:7px; }
+  .mobile-action-buttons .touch-action { width:50px; height:50px; font-size:19px; }
+  .mobile-action-buttons .jump-action { width:58px; height:58px; }
+  .mobile-action-buttons .touch-action small { font-size:6px; }
+}
+
+.avatar-skill-preview { margin:8px 0 0; padding:8px 10px; border:1px solid rgba(165,130,255,.22); border-radius:9px; color:#c9bbff; background:rgba(133,94,255,.07); font-size:9px; font-weight:800; letter-spacing:.45px; line-height:1.45; }
+
+/* V2.5: larger procedural arena and skill feedback. */
+.game-map-pill { max-width: min(220px, 42vw); }
+.skill-action:focus-visible, .pc-dpad button:focus-visible { outline: 2px solid #c8b3ff; outline-offset: 3px; }
+@media (max-width: 520px) { .game-brand-box { padding: 8px 10px; } .game-score-label { font-size: 7px; } }

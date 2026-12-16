@@ -1,4 +1,4 @@
-import { SHARD_POSITIONS, EVENT_BOXES, HOLE_POSITIONS, TELEPORT_PADS, MAPS, getEventBoxes, getShardPosition } from './map-data.js?v=2.3.0';
+import { SHARD_POSITIONS, EVENT_BOXES, HOLE_POSITIONS, TELEPORT_PADS, MAPS, generateWorldLayout, getEventBoxes, getShardPosition } from './map-data.js?v=2.5.0';
 
 const THREE = await (async () => {
   try { return await import('https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js'); }
@@ -20,14 +20,16 @@ const mat = (color, roughness = .55, metalness = .12, emissive = 0x000000, inten
   new THREE.MeshStandardMaterial({ color, roughness, metalness, emissive, emissiveIntensity: intensity });
 
 export class BugouWorld {
-  constructor(canvas, mapId = 'neon') {
+  constructor(canvas, mapId = 'neon', mapSeed = 0) {
     this.canvas = canvas;
     this.mapId = 'neon';
+    this.mapSeed = 0;
+    this.layout = generateWorldLayout(mapId, Number(mapSeed) >>> 0);
     this.themeGroup = null;
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(0x080c1a);
-    this.scene.fog = new THREE.Fog(0x080c1a, 32, 83);
-    this.camera = new THREE.PerspectiveCamera(this.isMobile() ? 61 : 52, 1, .1, 180);
+    this.scene.fog = new THREE.Fog(0x080c1a, 48, 138);
+    this.camera = new THREE.PerspectiveCamera(this.isMobile() ? 64 : 54, 1, .1, 220);
     this.camera.position.set(0, 11, 15);
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: !this.isMobile(), alpha: false, powerPreference: this.isMobile() ? 'low-power' : 'high-performance' });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, this.isMobile() ? 1 : 1.6));
@@ -49,7 +51,7 @@ export class BugouWorld {
     this.eventName = '';
     this.buildLights();
     this.buildArena();
-    this.setMap(mapId);
+    this.setMap(mapId, mapSeed);
     this.buildEventVisuals();
     this.buildShards();
     this.buildAtmosphere();
@@ -82,19 +84,19 @@ export class BugouWorld {
   }
 
   buildArena() {
-    const floor = new THREE.Mesh(new THREE.BoxGeometry(36, .8, 36), mat(0x151d38, .68, .34));
+    const floor = new THREE.Mesh(new THREE.BoxGeometry(72, .8, 72), mat(0x151d38, .68, .34));
     floor.position.y = -.55; floor.receiveShadow = true; this.scene.add(floor); this.floorMesh = floor;
-    const inset = new THREE.Mesh(new THREE.BoxGeometry(33.2, .05, 33.2), mat(0x1b2746, .45, .4));
+    const inset = new THREE.Mesh(new THREE.BoxGeometry(68.2, .05, 68.2), mat(0x1b2746, .45, .4));
     inset.position.y = -.1; this.scene.add(inset); this.insetMesh = inset;
 
-    const grid = new THREE.GridHelper(34, 34, 0x54e8dd, 0x303d62);
+    const grid = new THREE.GridHelper(68, 68, 0x54e8dd, 0x303d62);
     grid.position.y = -.055; grid.material.transparent = true; grid.material.opacity = .36; this.scene.add(grid);
 
     const edgeCyan = mat(0x43edda, .25, .55, 0x0d776d, 1.8);
     const edgePink = mat(0xff579d, .28, .48, 0x7b1742, 1.7);
     for (const [x, z, sx, sz, material] of [
-      [0, -17.5, 36, .24, edgeCyan], [0, 17.5, 36, .24, edgePink],
-      [-17.5, 0, .24, 36, edgePink], [17.5, 0, .24, 36, edgeCyan]
+      [0, -35.5, 72, .24, edgeCyan], [0, 35.5, 72, .24, edgePink],
+      [-35.5, 0, .24, 72, edgePink], [35.5, 0, .24, 72, edgeCyan]
     ]) {
       const rail = new THREE.Mesh(new THREE.BoxGeometry(sx, .22, sz), material);
       rail.position.set(x, -.04, z); this.scene.add(rail);
@@ -145,10 +147,12 @@ export class BugouWorld {
     }
   }
 
-  setMap(mapId = 'neon') {
+  setMap(mapId = 'neon', mapSeed = 0) {
     const selected = MAPS[mapId] ? mapId : 'neon';
-    if (this.mapId === selected && this.themeGroup) return;
+    const normalizedSeed = Number(mapSeed) >>> 0;
+    if (this.mapId === selected && this.mapSeed === normalizedSeed && this.themeGroup) return;
     if (this.themeGroup) {
+      this.decorations = this.decorations.filter(item => item.mesh?.parent !== this.themeGroup);
       this.scene.remove(this.themeGroup);
       this.themeGroup.traverse(object => {
         object.geometry?.dispose();
@@ -159,6 +163,8 @@ export class BugouWorld {
       });
     }
     this.mapId = selected;
+    this.mapSeed = normalizedSeed;
+    this.layout = generateWorldLayout(selected, normalizedSeed);
     const theme = MAPS[selected];
     this.scene.background.setHex(theme.background);
     this.scene.fog.color.setHex(theme.fog);
@@ -226,7 +232,54 @@ export class BugouWorld {
         addMesh(new THREE.BoxGeometry(.65,.65,.65),solid(0x293a61),x,1.05,z,[1,1,1],[.35,.35,.35]);
       }
     }
+
+    // Seeded obstacle course: a different, larger route layout every round.
+    const obstacleBody = solid(selected === 'toxic' ? 0x435d45 : selected === 'candy' ? 0x625177 : selected === 'crystal' ? 0x40507b : 0x344467);
+    const obstacleGlow = glow(theme.accent);
+    const obstacleAccent = glow(theme.accent2);
+    for (const [index, obstacle] of this.layout.obstacles.entries()) {
+      let geometry;
+      if (obstacle.type === 'crystal') geometry = new THREE.OctahedronGeometry(Math.max(obstacle.w, obstacle.d) * .58, 1);
+      else if (obstacle.type === 'pillar') geometry = new THREE.CylinderGeometry(obstacle.w * .42, obstacle.w * .62, obstacle.h, 7);
+      else if (obstacle.type === 'obelisk') geometry = new THREE.ConeGeometry(Math.max(obstacle.w, obstacle.d) * .58, obstacle.h, 5);
+      else if (obstacle.type === 'ramp') geometry = new THREE.BoxGeometry(obstacle.w, obstacle.h, obstacle.d);
+      else geometry = new THREE.BoxGeometry(obstacle.w, obstacle.h, obstacle.d);
+      const body = new THREE.Mesh(geometry, obstacle.type === 'crystal' ? obstacleGlow : obstacleBody);
+      body.position.set(obstacle.x, obstacle.h * .5 - .06, obstacle.z);
+      body.rotation.y = obstacle.spin;
+      if (obstacle.type === 'ramp') body.rotation.z = obstacle.tilt || .18;
+      if (obstacle.type === 'obelisk') body.rotation.x = .08;
+      body.castShadow = this.renderer.shadowMap.enabled;
+      body.receiveShadow = true;
+      this.themeGroup.add(body);
+      const stripe = new THREE.Mesh(new THREE.BoxGeometry(Math.max(.5, obstacle.w * .76), .09, Math.max(.18, obstacle.d * .76)), obstacleAccent);
+      stripe.position.set(obstacle.x, obstacle.h + .01, obstacle.z);
+      stripe.rotation.y = obstacle.spin;
+      this.themeGroup.add(stripe);
+      if (index % 3 === 0) {
+        const beacon = new THREE.Mesh(new THREE.TorusGeometry(.42, .045, 7, 20), obstacleAccent);
+        beacon.position.set(obstacle.x, obstacle.h + .18, obstacle.z);
+        beacon.rotation.x = Math.PI / 2;
+        this.themeGroup.add(beacon);
+        this.decorations.push({ mesh: beacon, spin: (index % 2 ? -1 : 1) * .24 });
+      }
+    }
     this.scene.add(this.themeGroup);
+
+    // Rebuild collectibles when the host selects a new seeded map.
+    if (this.shards?.length) {
+      const sharedShardMaterials = this.shards[0];
+      for (const shard of this.shards) {
+        this.scene.remove(shard.gem, shard.halo, shard.glow);
+        if (shard.perch) { this.scene.remove(shard.perch); shard.perch.geometry.dispose(); shard.perch.material.dispose(); }
+        shard.gem.geometry.dispose(); shard.halo.geometry.dispose(); shard.glow.geometry.dispose();
+      }
+      sharedShardMaterials?.gem.material.dispose();
+      sharedShardMaterials?.halo.material.dispose();
+      sharedShardMaterials?.glow.material.dispose();
+      this.shards = [];
+      this.buildShards();
+    }
     const shardColor = theme.shard;
     for (const shard of this.shards || []) {
       if (shard.gem.material?.color) shard.gem.material.color.setHex(shardColor);
@@ -237,20 +290,25 @@ export class BugouWorld {
   }
 
   buildShards() {
-    // One shared material and lightweight mesh accents keep 42 collectibles mobile-friendly.
+    // One shared material and lightweight mesh accents keep the reduced collectible set mobile-friendly.
     const shardColor = MAPS[this.mapId]?.shard || 0x9bfff0;
     const shardMaterial = new THREE.MeshStandardMaterial({ color: shardColor, roughness: .18, metalness: .4, emissive: shardColor, emissiveIntensity: 1.6 });
     const haloMaterial = new THREE.MeshBasicMaterial({ color: shardColor, transparent: true, opacity: .7 });
     const glowMaterial = new THREE.MeshBasicMaterial({ color: shardColor, transparent: true, opacity: .28 });
-    SHARD_POSITIONS.forEach(([x,z], index) => {
+    (this.layout?.shards || SHARD_POSITIONS.map(([x,z]) => ({x,z,y:0}))).forEach(({x,z,y=0}, index) => {
       const gem = new THREE.Mesh(new THREE.OctahedronGeometry(.4, 1), shardMaterial);
-      gem.position.set(x, .95, z); gem.castShadow = this.renderer.shadowMap.enabled;
+      gem.position.set(x, .95 + y, z); gem.castShadow = this.renderer.shadowMap.enabled;
       this.scene.add(gem);
+      let perch = null;
+      if (y > .1) {
+        perch = new THREE.Mesh(new THREE.CylinderGeometry(.62,.78,.18,7), new THREE.MeshStandardMaterial({color:shardColor,emissive:shardColor,emissiveIntensity:.42,metalness:.48,roughness:.28}));
+        perch.position.set(x,.08,z); perch.castShadow = this.renderer.shadowMap.enabled; this.scene.add(perch);
+      }
       const halo = new THREE.Mesh(new THREE.TorusGeometry(.56,.023,6,24), haloMaterial);
-      halo.rotation.x = Math.PI/2; halo.position.set(x,.15,z); this.scene.add(halo);
+      halo.rotation.x = Math.PI/2; halo.position.set(x,.15 + y,z); this.scene.add(halo);
       const glow = new THREE.Mesh(new THREE.SphereGeometry(.2,8,6), glowMaterial);
-      glow.position.set(x,.78,z); this.scene.add(glow);
-      this.shards.push({ gem, halo, glow, baseX:x, baseZ:z, x, z, index });
+      glow.position.set(x,.78 + y,z); this.scene.add(glow);
+      this.shards.push({ gem, halo, glow, perch, baseX:x, baseZ:z, baseY:y, x, z, y, index });
     });
   }
 
@@ -260,7 +318,7 @@ export class BugouWorld {
       SLIDING_GATES: 0x69e9ff,
       POPUP_PLATFORMS: 0xa48cff,
       DARK_MAZE: 0x596aa6, MOVING_ISLANDS: 0x9bceff, LASER_SWEEP: 0x5df7ff,
-      PULSE_PILLARS: 0xffc66d, RING_CLOSING: 0xff719d, FALLING_BLOCKS: 0xb48cff
+      PULSE_PILLARS: 0xffc66d, RING_CLOSING: 0xff719d, FALLING_BLOCKS: 0xb48cff, CORRUPTION_WALLS: 0xf34cff
     };
     for (const [eventName, definitions] of Object.entries(EVENT_BOXES)) {
       const group = new THREE.Group();
@@ -330,6 +388,28 @@ export class BugouWorld {
       }
     });
     portals.visible=false; this.scene.add(portals); this.eventDecorations.set('TELEPORT_PADS',portals);
+
+    // Visible data-corruption rifts: scan bands, wireframe fragments and pixel sparks.
+    const glitch = new THREE.Group();
+    const glitchMats = [0xff4b87, 0x61f2ff, 0xc17dff].map(color => new THREE.MeshBasicMaterial({ color, transparent:true, opacity:.72, side:THREE.DoubleSide }));
+    for (let i=0;i<28;i++) {
+      const width = .45 + ((i * 17) % 9) * .19;
+      const bar = new THREE.Mesh(new THREE.PlaneGeometry(width, .035 + (i % 4) * .025), glitchMats[i % glitchMats.length]);
+      bar.position.set(-27 + ((i * 13) % 54), .25 + (i % 7) * .42, -27 + ((i * 19) % 54));
+      bar.rotation.y = (i % 2 ? .18 : -.18);
+      glitch.add(bar);
+    }
+    for (let i=0;i<12;i++) {
+      const shard = new THREE.Mesh(new THREE.BoxGeometry(.28,.28,.28), glitchMats[i%glitchMats.length]);
+      shard.position.set(-24 + ((i * 29) % 48), .5 + (i%5)*.65, -24 + ((i * 11) % 48));
+      shard.rotation.set(i*.7,i*.31,i*.53);
+      glitch.add(shard);
+    }
+    glitch.visible = false;
+    this.scene.add(glitch);
+    this.eventDecorations.set('SCREEN_GLITCH', glitch);
+    this.eventDecorations.set('PIXEL_STORM', glitch.clone());
+    this.scene.add(this.eventDecorations.get('PIXEL_STORM'));
   }
 
   updateMapEvent(eventName, elapsedSeconds, eventSeed = 0) {
@@ -355,12 +435,20 @@ export class BugouWorld {
     if (windGroup?.visible) windGroup.children.forEach((mesh, index) => { if (mesh.geometry.type === 'TorusGeometry') mesh.rotation.x += .018 * (index % 2 ? -1 : 1); });
     const portalGroup=this.eventDecorations.get('TELEPORT_PADS');
     if (portalGroup?.visible) portalGroup.children.forEach((mesh,index)=>{ if(mesh.geometry.type==='TorusGeometry') mesh.rotation.z += .012 * (index%2 ? -1 : 1); });
+    for (const glitchName of ['SCREEN_GLITCH','PIXEL_STORM']) {
+      const glitchGroup = this.eventDecorations.get(glitchName);
+      if (glitchGroup?.visible) glitchGroup.children.forEach((mesh,index) => {
+        mesh.position.x += Math.sin(performance.now() * .009 + index * 2.1) * .018;
+        mesh.position.y += Math.cos(performance.now() * .007 + index) * .012;
+        mesh.rotation.z += Math.sin(performance.now() * .006 + index) * .0018;
+      });
+    }
     if (eventName === 'DARK_MAZE') {
       this.scene.fog.color.set(0x030611); this.scene.fog.near = 7; this.scene.fog.far = 39;
-    } else if (eventName === 'SCREEN_GLITCH') {
-      this.scene.fog.color.setHSL((performance.now() * .00025) % 1, .56, .12); this.scene.fog.near = 32; this.scene.fog.far = 83;
+    } else if (eventName === 'SCREEN_GLITCH' || eventName === 'PIXEL_STORM' || eventName === 'CORRUPTION_WALLS') {
+      this.scene.fog.color.setHSL((performance.now() * .00025) % 1, .68, .14); this.scene.fog.near = 18; this.scene.fog.far = 82;
     } else {
-      this.scene.fog.color.setHex(MAPS[this.mapId]?.fog || 0x080c1a); this.scene.fog.near = 32; this.scene.fog.far = 83;
+      this.scene.fog.color.setHex(MAPS[this.mapId]?.fog || 0x080c1a); this.scene.fog.near = 38; this.scene.fog.far = 108;
     }
   }
 
@@ -387,6 +475,7 @@ export class BugouWorld {
     const darkMaterial = mat(0x12182a, .24, .18, 0x080d18, .1);
     const whiteMaterial = mat(0xf7fbff, .25, .05, 0x8aaaff, .3);
     const group = new THREE.Group();
+    const specialParts = {};
     const add = (geometry, material, position, scale, rotation) => {
       const mesh = new THREE.Mesh(geometry, material);
       mesh.position.set(...position);
@@ -408,24 +497,24 @@ export class BugouWorld {
       add(new THREE.BoxGeometry(.22,.18,.08), darkMaterial, [-.19,1.5,-.36]);
       add(new THREE.BoxGeometry(.22,.18,.08), darkMaterial, [.19,1.5,-.36]);
       add(new THREE.CylinderGeometry(.045,.045,.28,8), bodyMaterial, [0,1.97,0]);
-      add(new THREE.SphereGeometry(.12,10,8), new THREE.MeshBasicMaterial({color:0xffd66d}), [0,2.14,0]);
+      specialParts.botAntenna = add(new THREE.SphereGeometry(.12,10,8), new THREE.MeshBasicMaterial({color:0xffd66d}), [0,2.14,0]);
       add(new THREE.BoxGeometry(.52,.1,.12), darkMaterial, [0,1.16,-.36]);
     } else if (avatarId === 'slime') {
-      add(new THREE.SphereGeometry(.72,22,16), bodyMaterial, [0,.79,0], [1,.9,1]);
+      specialParts.slimeBody = add(new THREE.SphereGeometry(.72,22,16), bodyMaterial, [0,.79,0], [1,.9,1]);
       add(new THREE.SphereGeometry(.065,10,8), darkMaterial, [-.22,1.03,-.61]);
       add(new THREE.SphereGeometry(.065,10,8), darkMaterial, [.22,1.03,-.61]);
       add(new THREE.TorusGeometry(.16,.025,6,18), darkMaterial, [0,.83,-.66], null, [0,0,0]);
-      add(new THREE.SphereGeometry(.18,12,10), bodyMaterial, [0,1.44,0], [.72,.72,.72]);
+      specialParts.slimeBubble = add(new THREE.SphereGeometry(.18,12,10), bodyMaterial, [0,1.44,0], [.72,.72,.72]);
     } else if (avatarId === 'cat') {
       add(new THREE.CapsuleGeometry(.42,.48,5,10), bodyMaterial, [0,.76,0]);
-      add(new THREE.SphereGeometry(.48,18,14), bodyMaterial, [0,1.37,-.04]);
+      specialParts.catHead = add(new THREE.SphereGeometry(.48,18,14), bodyMaterial, [0,1.37,-.04]);
       add(new THREE.ConeGeometry(.2,.52,4), bodyMaterial, [-.3,1.86,-.02], [1,1,1], [0,0,-.18]);
       add(new THREE.ConeGeometry(.2,.52,4), bodyMaterial, [.3,1.86,-.02], [1,1,1], [0,0,.18]);
       for (const x of [-.18,.18]) add(new THREE.SphereGeometry(.075,10,8), darkMaterial, [x,1.43,-.47]);
       add(new THREE.SphereGeometry(.07,8,8), mat(0xff729b,.25,0), [0,1.25,-.5]);
-      add(new THREE.ConeGeometry(.19,.48,10), bodyMaterial, [0,.55,.53], [1,1,1], [Math.PI/2,0,0]);
+      specialParts.catTail = add(new THREE.ConeGeometry(.19,.48,10), bodyMaterial, [0,.55,.53], [1,1,1], [Math.PI/2,0,0]);
     } else if (avatarId === 'ghost') {
-      add(new THREE.SphereGeometry(.59,20,16), bodyMaterial, [0,1.04,0], [1,1.05,.92]);
+      specialParts.ghostBody = add(new THREE.SphereGeometry(.59,20,16), bodyMaterial, [0,1.04,0], [1,1.05,.92]);
       add(new THREE.CylinderGeometry(.57,.3,.48,18), bodyMaterial, [0,.52,0]);
       for (const x of [-.2,.2]) add(new THREE.SphereGeometry(.075,10,8), darkMaterial, [x,1.16,-.53]);
       add(new THREE.SphereGeometry(.11,10,8), darkMaterial, [0,.94,-.56]);
@@ -438,9 +527,9 @@ export class BugouWorld {
         add(new THREE.SphereGeometry(.045,8,8), whiteMaterial, [x,1.47,-.47]);
       }
       add(new THREE.CylinderGeometry(.035,.035,.3,8), bodyMaterial, [0,2.12,0]);
-      add(new THREE.SphereGeometry(.13,10,8), new THREE.MeshBasicMaterial({color:0xffe17b}), [0,2.28,0]);
+      specialParts.alienAntenna = add(new THREE.SphereGeometry(.13,10,8), new THREE.MeshBasicMaterial({color:0xffe17b}), [0,2.28,0]);
     } else if (avatarId === 'cube') {
-      add(new THREE.BoxGeometry(.95,1.25,.88), bodyMaterial, [0,.85,0]);
+      specialParts.cubeBody = add(new THREE.BoxGeometry(.95,1.25,.88), bodyMaterial, [0,.85,0]);
       add(new THREE.BoxGeometry(.92,.72,.88), bodyMaterial, [0,1.72,0]);
       for (const x of [-.2,.2]) add(new THREE.BoxGeometry(.12,.16,.055), darkMaterial, [x,1.78,-.46]);
       add(new THREE.BoxGeometry(.26,.08,.055), darkMaterial, [0,1.53,-.46]);
@@ -453,12 +542,12 @@ export class BugouWorld {
       add(new THREE.ConeGeometry(.18,.48,4), bodyMaterial, [.25,1.87,-.02], [1,1,1], [0,0,.2]);
       for (const x of [-.16,.16]) add(new THREE.SphereGeometry(.065,10,8), darkMaterial, [x,1.47,-.4]);
       add(new THREE.ConeGeometry(.15,.34,10), mat(0xffe3d2,.5,0), [0,1.2,-.47], [1,1,1], [Math.PI/2,0,0]);
-      add(new THREE.ConeGeometry(.24,1.05,12), bodyMaterial, [0,.8,.83], [1,1,1], [Math.PI/2,0,0]);
+      specialParts.foxTail = add(new THREE.ConeGeometry(.24,1.05,12), bodyMaterial, [0,.8,.83], [1,1,1], [Math.PI/2,0,0]);
       add(new THREE.SphereGeometry(.16,12,10), whiteMaterial, [0,.8,1.3]);
     } else {
       add(new THREE.SphereGeometry(.65,24,18), bodyMaterial, [0,1.08,0]);
       const ring = add(new THREE.TorusGeometry(.82,.065,8,36), new THREE.MeshBasicMaterial({color:0xffe17b}), [0,1.08,0], null, [Math.PI/2,.4,0]);
-      ring.name = 'orb-ring';
+      ring.name = 'orb-ring'; specialParts.orbRing = ring;
       add(new THREE.SphereGeometry(.09,10,8), whiteMaterial, [-.22,1.16,-.56]);
       add(new THREE.SphereGeometry(.09,10,8), whiteMaterial, [.22,1.16,-.56]);
       add(new THREE.SphereGeometry(.04,8,8), darkMaterial, [-.22,1.16,-.63]);
@@ -469,12 +558,15 @@ export class BugouWorld {
     const jointMaterial = mat(0x202a45,.3,.38,0x101b38,.28);
     const shoeMaterial = mat(0x11182b,.28,.32,0x070c1a,.08);
     const trimMaterial = new THREE.MeshStandardMaterial({ color:baseColor, metalness:.58, roughness:.2, emissive:baseColor, emissiveIntensity:.22 });
+    const armPivots = [], legPivots = [];
     for (const side of [-1,1]) {
-      add(new THREE.CapsuleGeometry(.115,.34,4,8), bodyMaterial, [side*.53,.91,0], [1,1,1], [0,0,side*.22]);
-      add(new THREE.SphereGeometry(.16,10,8), trimMaterial, [side*.53,.66,0]);
-      add(new THREE.CapsuleGeometry(.13,.28,4,8), jointMaterial, [side*.22,.29,0]);
-      add(new THREE.BoxGeometry(.3,.17,.4), shoeMaterial, [side*.22,.12,-.035]);
-      add(new THREE.BoxGeometry(.28,.055,.42), trimMaterial, [side*.22,.205,-.035]);
+      const arm = new THREE.Group(); arm.position.set(side*.52,1.34,0); group.add(arm); armPivots.push(arm);
+      const armMesh = new THREE.Mesh(new THREE.CapsuleGeometry(.12,.36,4,8), bodyMaterial); armMesh.position.y=-.2; armMesh.rotation.z=side*.16; arm.add(armMesh);
+      const hand = new THREE.Mesh(new THREE.SphereGeometry(.15,10,8), trimMaterial); hand.position.y=-.4; arm.add(hand);
+      const leg = new THREE.Group(); leg.position.set(side*.22,.48,0); group.add(leg); legPivots.push(leg);
+      const shin = new THREE.Mesh(new THREE.CapsuleGeometry(.13,.3,4,8), jointMaterial); shin.position.y=-.17; leg.add(shin);
+      const shoe = new THREE.Mesh(new THREE.BoxGeometry(.31,.17,.42), shoeMaterial); shoe.position.set(0,-.36,-.04); leg.add(shoe);
+      const shoeTrim = new THREE.Mesh(new THREE.BoxGeometry(.29,.055,.43), trimMaterial); shoeTrim.position.set(0,-.265,-.04); leg.add(shoeTrim);
     }
     add(new THREE.BoxGeometry(.42,.36,.28), jointMaterial, [0,1.02,.49]);
     add(new THREE.BoxGeometry(.34,.12,.08), trimMaterial, [0,1.12,.64]);
@@ -504,7 +596,22 @@ export class BugouWorld {
     const labelTexture=new THREE.CanvasTexture(labelCanvas); labelTexture.colorSpace=THREE.SRGBColorSpace; labelTexture.anisotropy=2;
     const label=new THREE.Sprite(new THREE.SpriteMaterial({map:labelTexture,transparent:true,depthTest:false,depthWrite:false,toneMapped:false}));
     label.scale.set(3.15,.79,1); label.position.y=3.08; label.renderOrder=1000; group.add(label);
-    group.userData={avatar:avatarId,name:player.name,labelTexture,nameplate:label};
+    const skillFx = new THREE.Group();
+    const abilityColors = { bot:0x69f5ff, slime:0x9bff72, cat:0xffae73, ghost:0xc6d5ff, alien:0xb49aff, cube:0x75bdff, fox:0xff7956, orb:0xf18bff };
+    const skillColor = new THREE.Color(abilityColors[avatarId] || baseColor);
+    const shield = new THREE.Mesh(new THREE.SphereGeometry(1.18,16,12), new THREE.MeshBasicMaterial({ color:skillColor, transparent:true, opacity:.13, wireframe:true, depthWrite:false }));
+    shield.position.y=1.05; skillFx.add(shield);
+    const skillRing = new THREE.Mesh(new THREE.TorusGeometry(.96,.065,8,36), new THREE.MeshBasicMaterial({ color:skillColor, transparent:true, opacity:.92 }));
+    skillRing.rotation.x=Math.PI/2; skillRing.position.y=.22; skillFx.add(skillRing);
+    const upperRing = new THREE.Mesh(new THREE.TorusGeometry(.78,.035,7,30), new THREE.MeshBasicMaterial({ color:0xffffff, transparent:true, opacity:.65 }));
+    upperRing.position.y=1.82; skillFx.add(upperRing);
+    const skillParticles = [];
+    for (let i=0;i<7;i++) {
+      const particle = new THREE.Mesh(new THREE.OctahedronGeometry(.13 + (i%3)*.025,0), new THREE.MeshBasicMaterial({color:skillColor,transparent:true,opacity:.94}));
+      skillFx.add(particle); skillParticles.push(particle);
+    }
+    skillFx.visible=false; group.add(skillFx);
+    group.userData={avatar:avatarId,name:player.name,labelTexture,nameplate:label,armPivots,legPivots,specialParts,skillFx,skillRing,skillShield:shield,skillParticles,animTime:Math.random()*6.28,moveAmount:0,previousPosition:new THREE.Vector3(player.x||0,player.y||0,player.z||0)};
     return group;
   }
 
@@ -548,30 +655,79 @@ export class BugouWorld {
       const group = this.players.get(player.id);
       if (!group) continue;
       const target = new THREE.Vector3(player.x || 0, player.y || 0, player.z || 0);
+      const previous = group.userData.previousPosition || target;
+      const dx = target.x - previous.x, dz = target.z - previous.z;
+      const planarSpeed = Math.hypot(dx,dz) / Math.max(.001,dt);
+      const movingTarget = planarSpeed > .25 ? 1 : 0;
+      group.userData.moveAmount = (group.userData.moveAmount || 0) + (movingTarget - (group.userData.moveAmount || 0)) * Math.min(1,dt*10);
+      const moving = group.userData.moveAmount;
       const ease = player.id === localId ? Math.min(1, dt * 16) : Math.min(1, dt * 10);
       group.position.lerp(target, ease);
       group.rotation.y += (Number(player.yaw || 0) - group.rotation.y) * Math.min(1, dt * 12);
-      const bob = player.id === localId ? Math.sin(performance.now() * .008) * (Math.abs(player.vx || 0) + Math.abs(player.vz || 0) > .1 ? .045 : .012) : 0;
-      group.position.y += bob;
+      group.userData.animTime += dt * (5.2 + moving * 10);
+      const gait = Math.sin(group.userData.animTime);
+      group.userData.legPivots?.forEach((limb,index) => { limb.rotation.x = gait * .62 * moving * (index ? -1 : 1); });
+      group.userData.armPivots?.forEach((limb,index) => { limb.rotation.x = -gait * .52 * moving * (index ? -1 : 1); limb.rotation.z = (index ? 1 : -1) * (.12 + Math.abs(gait) * .08) * moving; });
+      const idleWave = Math.sin(group.userData.animTime * .42);
+      const idleBob = Math.sin(performance.now() * .0025 + (player.id.length||1)) * .025;
+      const walkBob = Math.abs(gait) * .055 * moving;
+      group.position.y = target.y + idleBob + walkBob;
+      const parts = group.userData.specialParts || {};
+      if (parts.slimeBody) {
+        const squash = Math.sin(group.userData.animTime * 1.7) * (.035 + moving * .025);
+        parts.slimeBody.scale.set(1 + squash, .9 - squash * 1.3, 1 + squash);
+        parts.slimeBubble.position.y = 1.44 + Math.sin(group.userData.animTime * 2.2) * .055;
+      }
+      if (parts.catTail) { parts.catTail.rotation.x = Math.PI/2 + Math.sin(group.userData.animTime * 1.35) * .16; parts.catTail.rotation.z = Math.sin(group.userData.animTime * 1.8) * .3; }
+      if (parts.catHead) parts.catHead.rotation.z = Math.sin(group.userData.animTime * .75) * .035;
+      if (parts.ghostBody) { parts.ghostBody.position.y = 1.04 + Math.sin(group.userData.animTime * 1.05) * .09; parts.ghostBody.rotation.z = Math.sin(group.userData.animTime * .7) * .07; }
+      if (parts.alienAntenna) parts.alienAntenna.scale.setScalar(1 + Math.sin(group.userData.animTime * 3.2) * .16);
+      if (parts.botAntenna) parts.botAntenna.scale.setScalar(1 + Math.sin(group.userData.animTime * 2.6) * .12);
+      if (parts.cubeBody) parts.cubeBody.rotation.z = Math.sin(group.userData.animTime * .8) * (.025 + moving * .025);
+      if (parts.foxTail) { parts.foxTail.rotation.x = Math.PI/2 + Math.sin(group.userData.animTime * 1.7) * .18; parts.foxTail.rotation.z = Math.sin(group.userData.animTime * 2.3) * .24; }
+      if (parts.orbRing) parts.orbRing.rotation.z += dt * (moving > .2 ? 1.55 : .72);
+      const jumpTilt = target.y > .2 ? -.16 : 0;
+      group.rotation.x += (jumpTilt - group.rotation.x) * Math.min(1,dt*8);
       const avatarScale = eventName === 'BIG_HEAD' ? 1.2 : 1;
-      const desiredScale = new THREE.Vector3(avatarScale, avatarScale, avatarScale);
-      group.scale.lerp(desiredScale, Math.min(1, dt * 4));
+      const desiredScale = new THREE.Vector3(avatarScale, avatarScale * (1 + Math.sin(group.userData.animTime*2)*.025*moving), avatarScale);
+      group.scale.lerp(desiredScale, Math.min(1, dt * 7));
+      group.userData.previousPosition.copy(target);
+      const abilityActive = Number(player.skillActiveUntil||0) > Date.now();
+      group.userData.skillFx.visible = abilityActive;
+      if (abilityActive) {
+        group.userData.skillFx.rotation.y += dt * 1.8;
+        group.userData.skillRing.rotation.z += dt * 2.2;
+        const phase = performance.now() * .0024;
+        group.userData.skillParticles.forEach((particle,index) => {
+          const angle = phase + index * Math.PI * 2 / group.userData.skillParticles.length;
+          particle.position.set(Math.cos(angle) * 1.12, .82 + Math.sin(phase * 1.8 + index) * .62, Math.sin(angle) * 1.12);
+          particle.rotation.x += dt * (1.8 + index * .12); particle.rotation.y += dt * 1.4;
+        });
+        const pulse = 1 + Math.sin(performance.now()*.012)*.075;
+        group.userData.skillFx.scale.setScalar(pulse);
+        if (player.skillType === 'ghost') group.userData.skillShield.material.opacity = .24;
+        else if (player.skillType === 'cube') group.userData.skillShield.material.opacity = .28;
+        else group.userData.skillShield.material.opacity = .13;
+      }
     }
 
     this.shards.forEach((shard, index) => {
       const active = shardState?.[index] !== false;
-      shard.gem.visible = active; shard.halo.visible = active; shard.glow.visible = active;
+      shard.gem.visible = active; shard.halo.visible = active; shard.glow.visible = active; if (shard.perch) shard.perch.visible = active;
       if (active) {
-        const target = getShardPosition(shard.baseX, shard.baseZ, eventName, eventSeed);
+        const target = getShardPosition(shard.baseX, shard.baseZ, eventName, eventSeed, this.mapId, this.mapSeed);
         shard.gem.position.x += (target.x - shard.gem.position.x) * Math.min(1, dt * 7);
         shard.gem.position.z += (target.z - shard.gem.position.z) * Math.min(1, dt * 7);
         shard.halo.position.x = shard.gem.position.x;
         shard.halo.position.z = shard.gem.position.z;
         shard.glow.position.x = shard.gem.position.x;
         shard.glow.position.z = shard.gem.position.z;
+        shard.halo.position.y = .15 + (shard.baseY || 0);
+        shard.glow.position.y = .78 + (shard.baseY || 0);
+        if (shard.perch) { shard.perch.position.x = shard.gem.position.x; shard.perch.position.z = shard.gem.position.z; }
         shard.gem.rotation.y += dt * 1.35;
         shard.gem.rotation.x += dt * .72;
-        shard.gem.position.y = .9 + Math.sin(performance.now() * .0019 + index) * .14;
+        shard.gem.position.y = .9 + (shard.baseY || 0) + Math.sin(performance.now() * .0019 + index) * .14;
         shard.halo.rotation.z += dt * .55;
         shard.glow.scale.setScalar(1 + Math.sin(performance.now() * .004 + index) * .18);
       }
@@ -581,7 +737,7 @@ export class BugouWorld {
     const local = players.find(player => player.id === localId);
     if (local) {
       const mobile = this.isMobile();
-      const desired = new THREE.Vector3(local.x, (mobile ? 10.6 : 9.5) + local.y * .35, local.z + (mobile ? 15.2 : 12.8));
+      const desired = new THREE.Vector3(local.x, (mobile ? 13.1 : 11.5) + local.y * .35, local.z + (mobile ? 19.2 : 16.3));
       this.camera.position.lerp(desired, Math.min(1, dt * 3.8));
       this.localTarget.lerp(new THREE.Vector3(local.x, local.y + 1.22, local.z), Math.min(1, dt * 5));
       this.camera.lookAt(this.localTarget);

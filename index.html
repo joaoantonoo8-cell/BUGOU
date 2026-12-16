@@ -5,11 +5,11 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#080b16">
   <meta name="description" content="BUGOU?! — jogo 3D multiplayer grátis para 2 a 8 jogadores.">
-  <title>BUGOU?! — V2.3 Controles + Mapas</title>
+  <title>BUGOU?! — V2.5 Mapas Procedurais + Habilidades</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700;800&family=Space+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="./styles.css?v=2.3.0">
+  <link rel="stylesheet" href="./styles.css?v=2.5.0">
 </head>
 <body>
   <div class="ambient ambient-a"></div><div class="ambient ambient-b"></div>
@@ -19,16 +19,16 @@
     <header class="top-nav">
       <a class="brand-small" href="#home" aria-label="BUGOU início">BUGOU<span>?!</span></a>
       <div class="nav-status"><i class="status-dot"></i> JOGO DE FESTA 3D <span class="nav-divider"></span> 2–8 JOGADORES</div>
-      <div class="version-chip">VERSÃO 2.3</div>
+      <div class="version-chip">VERSÃO 2.5</div>
     </header>
 
     <section class="home-layout">
       <div class="hero-copy">
         <div class="eyebrow"><span class="eyebrow-line"></span> A REALIDADE ESTÁ INSTÁVEL</div>
         <h1>O JOGO ESTÁ<br><span class="gradient-word">NORMAL.</span><br><span class="outline-word">CONFIA.</span></h1>
-        <p class="hero-description">Quatro mapas 3D, vinte eventos que alteram a arena e personagens cheios de detalhes. Jogue com 2 a 8 amigos.</p>
+        <p class="hero-description">Quatro mapas 3D maiores e gerados por semente, 22 eventos que alteram a arena, personagens animados e habilidades exclusivas. Jogue com 2 a 8 amigos.</p>
         <div class="feature-pills">
-          <span>✦ 4 MAPAS 3D</span><span>⌁ 20 EVENTOS</span><span>◉ PC + CELULAR</span>
+          <span>✦ 4 MAPAS 3D</span><span>⌁ 22 EVENTOS</span><span>◉ PC + CELULAR</span>
         </div>
         <div class="hero-orbit" aria-hidden="true">
           <div class="orbit-ring orbit-ring-one"></div><div class="orbit-ring orbit-ring-two"></div>
@@ -57,6 +57,7 @@
           <button class="avatar-option" type="button" data-avatar="fox" aria-pressed="false"><span class="avatar-face avatar-fox">🦊</span><span>Raposa</span></button>
           <button class="avatar-option" type="button" data-avatar="orb" aria-pressed="false"><span class="avatar-face avatar-orb">🔮</span><span>Orbe</span></button>
         </div>
+        <p id="avatar-skill-preview" class="avatar-skill-preview">HABILIDADE: DASH DE DADOS — Disparo curto para frente.</p>
         <div class="profile-preview"><div id="profile-avatar-preview" class="profile-avatar-preview">🤖</div><div class="profile-preview-copy"><strong id="profile-name-preview">Jogador</strong><span>Seu personagem na arena</span></div><span class="preview-check">✓</span></div>
 
         <div class="panel-divider"></div>
@@ -111,17 +112,17 @@
     <canvas id="game-canvas" aria-label="Arena 3D do jogo BUGOU"></canvas>
     <div class="game-vignette"></div>
     <header class="game-topbar">
-      <div class="game-brand-box"><div class="brand-small">BUGOU<span>?!</span></div><div class="game-score-label">SEUS FRAGMENTOS <strong id="my-score">0</strong> <span>/ 22</span></div><div class="game-score-label">CRISTAIS NO MAPA <strong id="shards-left">42</strong></div><div class="game-map-pill" id="game-map-name">NEXUS NEON</div></div>
+      <div class="game-brand-box"><div class="brand-small">BUGOU<span>?!</span></div><div class="game-score-label">SEUS FRAGMENTOS <strong id="my-score">0</strong> <span>/ 8</span></div><div class="game-score-label">CRISTAIS NO MAPA <strong id="shards-left">12</strong></div><div class="game-map-pill" id="game-map-name">NEXUS NEON</div></div>
       <div class="game-timer-box"><span>TEMPO RESTANTE</span><strong id="game-timer">01:30</strong></div>
       <button id="game-leave-btn" class="game-leave-button" type="button">SAIR <span>✕</span></button>
     </header>
     <aside class="game-scoreboard"><div class="scoreboard-title">PLACAR <span id="game-player-count">2/8</span></div><div id="game-score-list"></div></aside>
     <div id="game-event-banner" class="game-event-banner">SEM BUGS. POR ENQUANTO.</div>
-    <div class="game-hint"><strong>W A S D / SETAS</strong> mover <span>•</span> <strong>ESPAÇO</strong> pular <span>•</span> <strong>SHIFT</strong> correr · ou use os botões</div>
+    <div class="game-hint"><strong>W A S D / SETAS</strong> mover <span>•</span> <strong>ESPAÇO</strong> pular <span>•</span> <strong>SHIFT</strong> correr <span>•</span> <strong>Q</strong> habilidade · ou use os botões</div>
 
     <div id="mobile-controls" class="mobile-controls" aria-label="Controles de celular">
       <div id="joystick-base" class="joystick-base" aria-label="Analógico virtual"><div id="joystick-knob" class="joystick-knob"></div></div>
-      <div class="mobile-action-buttons"><button id="mobile-sprint" class="touch-action sprint-action" type="button">⚡<small>CORRER</small></button><button id="mobile-jump" class="touch-action jump-action" type="button">↑<small>PULAR</small></button></div>
+      <div class="mobile-action-buttons"><button id="mobile-skill" class="touch-action skill-action" type="button">✦<small>SKILL</small></button><button id="mobile-sprint" class="touch-action sprint-action" type="button">⚡<small>CORRER</small></button><button id="mobile-jump" class="touch-action jump-action" type="button">↑<small>PULAR</small></button></div>
     </div>
     <div id="pc-controls" class="pc-controls" aria-label="Controles com mouse">
       <div class="pc-dpad">
@@ -131,6 +132,7 @@
         <button type="button" data-direction="right" aria-label="Mover para direita">▶</button>
       </div>
       <div class="pc-actions">
+        <button id="pc-skill" class="touch-action skill-action" type="button">✦<small>SKILL</small></button>
         <button id="pc-sprint" class="touch-action sprint-action" type="button">⚡<small>CORRER</small></button>
         <button id="pc-jump" class="touch-action jump-action" type="button">↑<small>PULAR</small></button>
       </div>
@@ -161,7 +163,7 @@
 
   <div id="toast" class="toast is-hidden" role="status" aria-live="polite"></div>
   <script type="module">
-    import('./js/main.js?v=2.3.0').catch(error => {
+    import('./js/main.js?v=2.5.0').catch(error => {
       console.error('BUGOU?! não iniciou:', error);
       const message = document.getElementById('home-message');
       if (message) message.textContent = 'Erro ao carregar o jogo. Atualize a página e confira se todos os arquivos da pasta js foram enviados.';

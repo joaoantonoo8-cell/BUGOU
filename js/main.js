@@ -1,6 +1,6 @@
-import { MultiplayerRoom, cleanName } from './network.js?v=2.3.0';
-import { SHARD_POSITIONS, MAP_IDS, MAPS, TELEPORT_PADS, getShardPosition, isMapBlocked, isInMapHazard } from './map-data.js?v=2.3.0';
-const SHARDS = SHARD_POSITIONS.map(([x,z]) => ({x,z}));
+import { MultiplayerRoom, cleanName } from './network.js?v=2.5.0';
+import { MAP_IDS, MAPS, TELEPORT_PADS, WORLD_LIMIT, generateWorldLayout, getShardPosition, isLayoutBlocked, isMapBlocked, isInMapHazard } from './map-data.js?v=2.5.0';
+let SHARDS = [];
 const avatarEmoji = { bot:'🤖', slime:'🟢', cat:'🐱', ghost:'👻', alien:'👽', cube:'🧊', fox:'🦊', orb:'🔮' };
 const avatarLabels = { bot:'Bot', slime:'Geleca', cat:'Gato', ghost:'Fantasma', alien:'Alien', cube:'Cubo', fox:'Raposa', orb:'Orbe' };
 
@@ -13,8 +13,18 @@ const AVATAR_INFO = [
 ];
 const COLORS = ['#61eadc','#ff74a7','#ffe17b','#a58dff','#8eec82','#ff986d','#76adff','#ed91f1'];
 const ROUND_MS = 90_000;
-const SHARD_GOAL = 22;
-const SHARD_PICKUP_DISTANCE_SQ = .62;
+const SHARD_GOAL = 8;
+const SHARD_PICKUP_DISTANCE_SQ = .36;
+const ABILITIES = {
+  bot: { label:'DASH DE DADOS', icon:'⚡', cooldown:8500, duration:1500, hint:'Disparo curto para frente' },
+  slime: { label:'SALTO ELÁSTICO', icon:'🫧', cooldown:10500, duration:1800, hint:'Salto muito mais alto' },
+  cat: { label:'PULO DUPLO', icon:'🐾', cooldown:9500, duration:6500, hint:'Ganhe um segundo pulo' },
+  ghost: { label:'MODO FANTASMA', icon:'👻', cooldown:11500, duration:3600, hint:'Atravesse obstáculos' },
+  alien: { label:'ÍMÃ CÓSMICO', icon:'🧲', cooldown:12000, duration:7000, hint:'Atrai cristais de longe' },
+  cube: { label:'BLINDAGEM', icon:'🛡️', cooldown:12500, duration:5200, hint:'Proteção contra perigos' },
+  fox: { label:'TURBO RAPOSA', icon:'💨', cooldown:10000, duration:4300, hint:'Corre muito mais rápido' },
+  orb: { label:'SALTO DIMENSIONAL', icon:'🌀', cooldown:10000, duration:900, hint:'Teleporte para frente' }
+};
 
 function randomGuestName() {
   return `Jogador${Math.floor(100 + Math.random() * 900)}`;
@@ -43,6 +53,11 @@ let eventEndsAt = 0;
 let eventStartedAt = 0;
 let eventSeed = 0;
 let currentMapId = 'neon';
+let mapSeed = 0;
+let jumpsUsed = 0;
+let lastBounceTrigger = 0;
+let abilityPendingUntil = 0;
+let nextGlitchTick = 0;
 let gameEndsAt = 0;
 let nextEventAt = 0;
 let lastSnapshotAt = 0;
@@ -117,6 +132,8 @@ function updateProfilePreview() {
   $('profile-avatar-preview').textContent = avatarEmoji[selectedAvatar] || '🤖';
   const label = avatarLabels[selectedAvatar] || 'Bot';
   $('avatar-selected-label').textContent = label.toLocaleUpperCase('pt-BR');
+  const skill = ABILITIES[selectedAvatar] || ABILITIES.bot;
+  $('avatar-skill-preview').textContent = `HABILIDADE: ${skill.icon} ${skill.label} — ${skill.hint}.`; 
   $('player-name').value = $('player-name').value || profile.name;
   document.querySelectorAll('#avatar-picker .avatar-option').forEach(button => {
     const selected = button.dataset.avatar === selectedAvatar;
@@ -213,6 +230,8 @@ function handleNetworkEvent(type, payload) {
     renderLobby();
   } else if (type === 'players') {
     renderLobby();
+  } else if (type === 'ability-request') {
+    activatePlayerAbility(payload.playerId, payload.intent || {});
   } else if (type === 'snapshot') {
     applySnapshot(payload.payload);
   } else if (type === 'result') {
@@ -291,27 +310,31 @@ function buildPayload() {
     eventName,
     eventSeed,
     mapId: currentMapId,
+    mapSeed,
     eventElapsed: eventName ? Math.max(0, Date.now() - eventStartedAt) : 0,
     eventRemaining: Math.max(0, eventEndsAt - Date.now())
   };
 }
 
-async function ensureWorld(mapId = currentMapId) {
+async function ensureWorld(mapId = currentMapId, seed = mapSeed) {
   currentMapId = MAPS[mapId] ? mapId : 'neon';
+  mapSeed = Number(seed) >>> 0;
   if (world) {
-    world.setMap?.(currentMapId);
+    world.setMap?.(currentMapId, mapSeed);
     return world;
   }
-  const module = await import('./world.js?v=2.3.0');
-  world = new module.BugouWorld($('game-canvas'), currentMapId);
+  const module = await import('./world.js?v=2.5.0');
+  world = new module.BugouWorld($('game-canvas'), currentMapId, mapSeed);
   return world;
 }
 
 async function startMatch() {
   if (!network || network.role !== 'host') { showToast('Somente o anfitrião pode iniciar.'); return; }
   if (network.players.size < 2 || network.players.size > 8) { showToast('A sala precisa ter de 2 a 8 jogadores.'); return; }
-  shardsActive = SHARDS.map(() => true);
   currentMapId = MAP_IDS[Math.floor(Math.random() * MAP_IDS.length)] || 'neon';
+  mapSeed = (window.crypto?.getRandomValues ? crypto.getRandomValues(new Uint32Array(1))[0] : 0) || (Date.now() >>> 0);
+  SHARDS = generateWorldLayout(currentMapId, mapSeed).shards;
+  shardsActive = SHARDS.map(() => true);
   eventName = ''; eventEndsAt = 0; eventStartedAt = 0; eventSeed = 0;
   gameEndsAt = Date.now() + ROUND_MS;
   nextEventAt = Date.now() + 6500;
@@ -319,17 +342,19 @@ async function startMatch() {
   let index = 0;
   for (const player of network.players.values()) {
     player.score = 0;
-    player.x = (index % 4 - 1.5) * 2.7;
+    for (const key of ['skillActiveUntil','skillCooldownUntil','dashUntil','bounceUntil','doubleJumpUntil','phaseUntil','magnetUntil','shieldUntil','speedUntil']) player[key] = 0;
+    player.x = (index % 4 - 1.5) * 2.5;
     player.y = 0;
-    player.z = 10 + Math.floor(index / 4) * 2.4;
+    player.z = 27 + Math.floor(index / 4) * 1.8;
     player.spawnX = player.x;
     player.spawnZ = player.z;
     player.yaw = 0;
+    player.skillActiveUntil = 0; player.skillCooldownUntil = 0; player.dashUntil = 0; player.bounceUntil = 0; player.bounceTriggerAt = 0; player.doubleJumpUntil = 0; player.phaseUntil = 0; player.magnetUntil = 0; player.shieldUntil = 0; player.speedUntil = 0;
     index++;
   }
-  localVelocityY = 0;
+  localVelocityY = 0; jumpsUsed = 0; lastBounceTrigger = 0; abilityPendingUntil = 0; nextGlitchTick = Date.now() + 1800;
   try {
-    await ensureWorld(currentMapId);
+    await ensureWorld(currentMapId, mapSeed);
     world.resize();
   } catch (error) {
     showToast('Não foi possível carregar o motor 3D. Confira a internet e tente novamente.');
@@ -343,6 +368,7 @@ async function startMatch() {
   network.startMatch(buildPayload());
   updateHud();
   $('game-event-banner').textContent = `MAPA: ${MAPS[currentMapId]?.label || 'NEXUS NEON'} — CORRAM!`;
+  updateAbilityButtons();
   $('game-map-name').textContent = MAPS[currentMapId]?.label || 'NEXUS NEON';
   showToast('A PARTIDA COMEÇOU. NÃO CONFIE EM NADA!');
 }
@@ -351,13 +377,19 @@ function applySnapshot(payload) {
   if (!payload) return;
   if (payload.phase === 'playing') {
     const wasPlaying = gamePhase === 'game';
-    if (!wasPlaying) {
-      showScreen('game');
-      ensureWorld(payload.mapId || currentMapId).then(renderer => renderer.resize()).catch(error => {
+    const incomingMap = MAPS[payload.mapId] ? payload.mapId : currentMapId;
+    const incomingMapSeed = Number(payload.mapSeed) >>> 0;
+    const layoutChanged = incomingMap !== currentMapId || incomingMapSeed !== mapSeed;
+    currentMapId = incomingMap;
+    mapSeed = incomingMapSeed;
+    if (layoutChanged || !world) {
+      ensureWorld(currentMapId, mapSeed).then(renderer => renderer.resize()).catch(error => {
         showToast('Não foi possível carregar os gráficos 3D neste dispositivo.');
         console.error(error);
       });
     }
+    if (!wasPlaying) showScreen('game');
+    SHARDS = generateWorldLayout(currentMapId, mapSeed).shards;
     shardsActive = Array.isArray(payload.shards) ? [...payload.shards] : shardsActive;
     gameEndsAt = Date.now() + Math.max(0, Number(payload.timeLeft) || 0) * 1000;
     const incomingEvent = payload.eventName || '';
@@ -385,7 +417,7 @@ function chooseEvent() {
     'ICE_FLOOR','CRYSTAL_SHIFT','WIND_TUNNEL','DARK_MAZE',
     'REVERSE','LOW_GRAVITY','SUPER_SPEED','SCREEN_GLITCH','BIG_HEAD',
     'MOVING_ISLANDS','LASER_SWEEP','PULSE_PILLARS','RING_CLOSING','FALLING_BLOCKS',
-    'TELEPORT_PADS','CRYSTAL_ORBIT'
+    'TELEPORT_PADS','CRYSTAL_ORBIT','CORRUPTION_WALLS','PIXEL_STORM'
   ];
   eventName = events[Math.floor(Math.random() * events.length)];
   eventStartedAt = Date.now();
@@ -416,14 +448,16 @@ const eventLabels = {
   RING_CLOSING: '⭕ A ARENA ESTÁ ENCOLHENDO!',
   FALLING_BLOCKS: '📦 BLOCOS CAINDO! NÃO FIQUE PARADO!',
   TELEPORT_PADS: '🌀 PORTAIS LIGADOS! ENTRE E SAIA EM OUTRO LUGAR!',
-  CRYSTAL_ORBIT: '💠 OS CRISTAIS ENTRARAM EM ÓRBITA!'
+  CRYSTAL_ORBIT: '💠 OS CRISTAIS ENTRARAM EM ÓRBITA!',
+  CORRUPTION_WALLS: '🧩 DADOS CORROMPIDOS! BARREIRAS RASGARAM O MAPA!',
+  PIXEL_STORM: '👾 TEMPESTADE DE PIXELS! A REALIDADE ESTÁ FALHANDO!'
 };
 
 function updateEventBanner() {
   const active = eventName && eventEndsAt > Date.now();
   $('game-event-banner').textContent = active ? eventLabels[eventName] : `SEM BUGS. ${MAPS[currentMapId]?.label || 'NEXUS NEON'}. POR ENQUANTO.`;
   $('game-event-banner').classList.toggle('hot-event', Boolean(active));
-  $('game-screen').classList.toggle('screen-glitch', eventName === 'SCREEN_GLITCH' && active);
+  $('game-screen').classList.toggle('screen-glitch', (eventName === 'SCREEN_GLITCH' || eventName === 'PIXEL_STORM' || eventName === 'CORRUPTION_WALLS') && active);
 }
 
 function getMoveInput() {
@@ -456,27 +490,42 @@ function updateLocalPlayer(dt) {
     iceMomentumX = x;
     iceMomentumZ = z;
   }
-  if (eventActive && eventName === 'WIND_TUNNEL') {
+  if (eventActive && (eventName === 'WIND_TUNNEL' || eventName === 'PIXEL_STORM')) {
     x += Math.cos(eventElapsed * 1.25) * .28;
     z += Math.sin(eventElapsed * 1.1) * .24;
   }
   const length = Math.hypot(x,z);
   if (length > 1) { x /= length; z /= length; }
-  let speed = (keys.ShiftLeft || keys.ShiftRight || touchSprint) ? 10.4 : 7.4;
+  const sprinting = keys.ShiftLeft || keys.ShiftRight || touchSprint;
+  let speed = sprinting ? 10.4 : 7.4;
   if (eventActive && eventName === 'SUPER_SPEED') speed *= 1.55;
-  const nextX = Math.max(-15.8, Math.min(15.8, player.x + x * speed * dt));
-  const nextZ = Math.max(-15.8, Math.min(15.8, player.z + z * speed * dt));
-  if (!isMapBlocked(nextX, player.z, eventActive ? eventName : '', eventElapsed, player.y, eventSeed)) player.x = nextX;
-  if (!isMapBlocked(player.x, nextZ, eventActive ? eventName : '', eventElapsed, player.y, eventSeed)) player.z = nextZ;
+  if (player.avatar === 'fox' && Number(player.speedUntil||0) > now) speed *= 2.05;
+  if (player.avatar === 'bot' && Number(player.dashUntil||0) > now) {
+    x += Number(player.dashX || 0) * 1.25; z += Number(player.dashZ || 0) * 1.25;
+  }
+  const nextX = Math.max(-WORLD_LIMIT + .8, Math.min(WORLD_LIMIT - .8, player.x + x * speed * dt));
+  const nextZ = Math.max(-WORLD_LIMIT + .8, Math.min(WORLD_LIMIT - .8, player.z + z * speed * dt));
+  const ghostPhase = Number(player.phaseUntil||0) > now;
+  const cubeShield = player.avatar === 'cube' && Number(player.shieldUntil||0) > now;
+  const blockedAt = (px,pz) => isLayoutBlocked(px,pz,currentMapId,mapSeed,player.y) || (!cubeShield && isMapBlocked(px,pz,eventActive ? eventName : '',eventElapsed,player.y,eventSeed));
+  if (ghostPhase || !blockedAt(nextX,player.z)) player.x = nextX;
+  if (ghostPhase || !blockedAt(player.x,nextZ)) player.z = nextZ;
+  if (player.avatar === 'slime' && Number(player.bounceTriggerAt||0) > lastBounceTrigger) {
+    lastBounceTrigger = Number(player.bounceTriggerAt);
+    localVelocityY = 14.3; jumpsUsed = 1;
+  }
   const jumpInput = jumpQueued || keys.Space || keys.Numpad0 || touchJump;
-  if (jumpInput && player.y <= .001) {
-    localVelocityY = eventActive && eventName === 'LOW_GRAVITY' ? 10.2 : 8.6;
+  const maxJumps = player.avatar === 'cat' && Number(player.doubleJumpUntil||0) > now ? 2 : 1;
+  if (jumpInput && ((player.y <= .001 && jumpsUsed === 0) || (jumpQueued && player.y > .001 && jumpsUsed < maxJumps))) {
+    const boosted = player.avatar === 'slime' && Number(player.bounceUntil||0) > now;
+    localVelocityY = boosted ? 14.3 : eventActive && eventName === 'LOW_GRAVITY' ? 10.2 : 8.6;
+    jumpsUsed++;
   }
   jumpQueued = false;
   const gravity = eventActive && eventName === 'LOW_GRAVITY' ? 10 : 23;
   localVelocityY -= gravity * dt;
   player.y = Math.max(0, player.y + localVelocityY * dt);
-  if (player.y === 0) localVelocityY = 0;
+  if (player.y === 0) { localVelocityY = 0; jumpsUsed = 0; }
   if (x || z) player.yaw = Math.atan2(x,-z);
 }
 
@@ -505,7 +554,8 @@ function hostGameTick(now) {
         }
       }
     }
-    if (activeEvent === 'FLOOR_HOLES' && isInMapHazard(player.x, player.z, activeEvent)) {
+    const protectedPlayer = Number(player.shieldUntil||0) > now;
+    if (activeEvent === 'FLOOR_HOLES' && !protectedPlayer && isInMapHazard(player.x, player.z, activeEvent)) {
       const lastHit = hazardCooldowns.get(player.id) || 0;
       if (now - lastHit > 1300) {
         player.x = Number.isFinite(player.spawnX) ? player.spawnX : 0;
@@ -516,20 +566,40 @@ function hostGameTick(now) {
         if (player.id === network.localId) showToast('Você caiu! Perdeu 1 fragmento e voltou ao início.');
       }
     }
-    if (activeEvent && isMapBlocked(player.x, player.z, activeEvent, eventElapsed, player.y, eventSeed)) {
+    const phasedPlayer = Number(player.phaseUntil||0) > now;
+    const blockedByLayout = isLayoutBlocked(player.x,player.z,currentMapId,mapSeed,player.y);
+    const blockedByEvent = activeEvent && isMapBlocked(player.x,player.z,activeEvent,eventElapsed,player.y,eventSeed);
+    if (!phasedPlayer && (blockedByLayout || (blockedByEvent && !protectedPlayer))) {
       player.x = Number.isFinite(player.spawnX) ? player.spawnX : 0;
       player.z = Number.isFinite(player.spawnZ) ? player.spawnZ : 10;
       player.y = 0;
     }
   }
 
+  if (activeEvent === 'SCREEN_GLITCH' && now >= nextGlitchTick) {
+    nextGlitchTick = now + 2100;
+    for (const player of network.players.values()) {
+      if (Number(player.shieldUntil||0) > now) continue;
+      const seed = (eventSeed ^ player.id.length * 7919 ^ Math.floor(now / 2100)) >>> 0;
+      const angle = ((seed % 6283) / 1000);
+      const distance = 1.8 + ((seed >>> 7) % 18) / 10;
+      const nx = Math.max(-WORLD_LIMIT + 1, Math.min(WORLD_LIMIT - 1, player.x + Math.cos(angle) * distance));
+      const nz = Math.max(-WORLD_LIMIT + 1, Math.min(WORLD_LIMIT - 1, player.z + Math.sin(angle) * distance));
+      if (!isLayoutBlocked(nx,nz,currentMapId,mapSeed,player.y)) { player.x=nx; player.z=nz; }
+    }
+    if (network.players.has(network.localId)) showToast('A REALIDADE REORGANIZOU AS POSIÇÕES!');
+  }
+
   for (let i=0;i<SHARDS.length;i++) {
     if (!shardsActive[i]) continue;
     const base = SHARDS[i];
-    const shard = getShardPosition(base.x, base.z, activeEvent, eventSeed);
+    const shard = getShardPosition(base.x, base.z, activeEvent, eventSeed, currentMapId, mapSeed);
     for (const player of network.players.values()) {
       const dx = player.x - shard.x, dz = player.z - shard.z;
-      if (dx*dx + dz*dz < SHARD_PICKUP_DISTANCE_SQ && player.y < 1.15) {
+      const magnet = player.avatar === 'alien' && Number(player.magnetUntil||0) > now;
+      const pickupDistanceSq = magnet ? 18.5 : SHARD_PICKUP_DISTANCE_SQ;
+      const verticalDistance = Math.abs((player.y || 0) - (base.y || 0));
+      if (dx*dx + dz*dz < pickupDistanceSq && verticalDistance < .45) {
         shardsActive[i] = false;
         player.score = (player.score || 0) + 1;
         if (player.score >= SHARD_GOAL) { finishMatch(); return; }
@@ -580,6 +650,7 @@ function returnToLobby() {
     for (const player of network.players.values()) {
       player.score = 0; player.x = (index % 4 - 1.5) * 2.4; player.y = 0; player.z = 10 + Math.floor(index / 4) * 2.2; player.spawnX = player.x; player.spawnZ = player.z; index++;
     }
+    SHARDS = generateWorldLayout(currentMapId, mapSeed).shards;
     shardsActive = SHARDS.map(() => true);
     eventName = ''; eventEndsAt = 0; eventStartedAt = 0; eventSeed = 0;
     network.sendSnapshot({ phase:'lobby', players:network.listPlayers(), shards:[], timeLeft:90, eventName:'', eventSeed:0, eventElapsed:0, eventRemaining:0 });
@@ -589,11 +660,94 @@ function returnToLobby() {
   }
 }
 
+function activatePlayerAbility(playerId, intent = {}) {
+  if (!network || network.role !== 'host' || network.phase !== 'playing') return false;
+  const player = network.players.get(playerId);
+  if (!player) return false;
+  const config = ABILITIES[player.avatar] || ABILITIES.bot;
+  const now = Date.now();
+  if (Number(player.skillCooldownUntil||0) > now) return false;
+  const directionLength = Math.hypot(Number(intent.x)||0, Number(intent.z)||0);
+  const yaw = Number.isFinite(Number(intent.yaw)) ? Number(intent.yaw) : Number(player.yaw)||0;
+  let dx = directionLength > .1 ? Number(intent.x)/directionLength : Math.sin(yaw);
+  let dz = directionLength > .1 ? Number(intent.z)/directionLength : -Math.cos(yaw);
+  if (Math.hypot(dx,dz) < .1) { dx = 0; dz = -1; }
+  player.skillType = player.avatar;
+  player.skillActiveUntil = now + config.duration;
+  player.skillCooldownUntil = now + config.cooldown;
+  player.skillPulseAt = now;
+  if (player.avatar === 'bot') {
+    player.dashUntil = now + 1450; player.dashX = dx; player.dashZ = dz;
+  } else if (player.avatar === 'slime') {
+    player.bounceUntil = now + 4200; player.bounceTriggerAt = now;
+    if (player.id === network.localId) { localVelocityY = 14.3; jumpsUsed = 1; lastBounceTrigger = now; }
+  } else if (player.avatar === 'cat') {
+    player.doubleJumpUntil = now + 6500; jumpsUsed = Math.min(jumpsUsed,1);
+  } else if (player.avatar === 'ghost') {
+    player.phaseUntil = now + 3600;
+  } else if (player.avatar === 'alien') {
+    player.magnetUntil = now + 7000;
+  } else if (player.avatar === 'cube') {
+    player.shieldUntil = now + 5200;
+  } else if (player.avatar === 'fox') {
+    player.speedUntil = now + 4300;
+  } else if (player.avatar === 'orb') {
+    let distance = 9.2;
+    let nx = player.x, nz = player.z;
+    while (distance > 1.5) {
+      const testX = Math.max(-WORLD_LIMIT+1,Math.min(WORLD_LIMIT-1,player.x+dx*distance));
+      const testZ = Math.max(-WORLD_LIMIT+1,Math.min(WORLD_LIMIT-1,player.z+dz*distance));
+      if (!isLayoutBlocked(testX,testZ,currentMapId,mapSeed,0)) { nx=testX; nz=testZ; break; }
+      distance -= .8;
+    }
+    player.x=nx; player.z=nz;
+    if (player.id === network.localId) showToast('SALTO DIMENSIONAL!');
+  }
+  if (player.id === network.localId && player.avatar !== 'orb') showToast(`${config.icon} ${config.label}!`);
+  return true;
+}
+
+function useAbility() {
+  if (!network || network.phase !== 'playing') return;
+  const player = network.players.get(network.localId);
+  if (!player) return;
+  const config = ABILITIES[player.avatar] || ABILITIES.bot;
+  const now = Date.now();
+  if (Number(player.skillCooldownUntil||0) > now || now < abilityPendingUntil) {
+    showToast('Habilidade recarregando...');
+    return;
+  }
+  const intent = { x:input.x, z:input.z, yaw:player.yaw };
+  if (network.role === 'host') {
+    activatePlayerAbility(network.localId,intent);
+  } else {
+    abilityPendingUntil = now + 1100;
+    network.requestAbility(intent);
+    showToast(`${config.icon} ${config.label} solicitada!`);
+  }
+  updateAbilityButtons();
+}
+
+function updateAbilityButtons() {
+  const player = network?.players.get(network.localId);
+  const config = ABILITIES[player?.avatar] || ABILITIES[profile.avatar] || ABILITIES.bot;
+  const cooldown = Math.max(0, Math.ceil(((Number(player?.skillCooldownUntil)||0) - Date.now())/1000));
+  for (const id of ['mobile-skill','pc-skill']) {
+    const button = $(id);
+    if (!button) continue;
+    button.innerHTML = cooldown > 0 ? `⌛<small>${cooldown}s</small>` : `${config.icon}<small>SKILL</small>`;
+    button.title = `${config.label}: ${config.hint}${cooldown ? ` · ${cooldown}s` : ''}`;
+    button.setAttribute('aria-label',button.title);
+    button.classList.toggle('cooldown',cooldown>0);
+  }
+}
+
 function updateHud() {
   if (!network) return;
   const players = network.listPlayers();
   const me = network.players.get(network.localId);
   $('my-score').textContent = me?.score || 0;
+  updateAbilityButtons();
   const shardsLeft = shardsActive.reduce((count, active) => count + (active ? 1 : 0), 0);
   $('shards-left').textContent = String(shardsLeft);
   $('game-player-count').textContent = `${players.length}/8`;
@@ -652,6 +806,7 @@ function renderLoop(now) {
     }
   }
   hostGameTick(Date.now());
+  if (Date.now() > abilityPendingUntil) abilityPendingUntil = 0;
   if (world) {
     const activeEvent = eventName && eventEndsAt > Date.now() ? eventName : '';
     const eventElapsed = eventStartedAt ? Math.max(0, (Date.now() - eventStartedAt) / 1000) : 0;
@@ -866,6 +1021,8 @@ $('copy-room-code-btn').addEventListener('click', async () => {
 });
 $('lobby-leave-top').addEventListener('click', leaveRoom);
 $('game-leave-btn').addEventListener('click', leaveRoom);
+$('mobile-skill').addEventListener('click', useAbility);
+$('pc-skill').addEventListener('click', useAbility);
 $('edit-profile-btn').addEventListener('click', openProfileModal);
 $('close-profile-modal').addEventListener('click', closeProfileModal);
 $('save-profile-btn').addEventListener('click', saveProfileFromModal);
@@ -878,6 +1035,7 @@ window.addEventListener('keydown', event => {
   keys[event.code] = true;
   if (['Space','ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(event.code)) event.preventDefault();
   if ((event.code === 'Space' || event.code === 'Numpad0') && !event.repeat) jumpQueued = true;
+  if (event.code === 'KeyQ' && !event.repeat) useAbility();
 });
 window.addEventListener('keyup', event => { keys[event.code] = false; });
 window.addEventListener('blur', () => { Object.keys(keys).forEach(key => keys[key] = false); input.x = 0; input.z = 0; touchSprint = false; touchJump = false; });

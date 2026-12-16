@@ -217,7 +217,9 @@ export class MultiplayerRoom {
       y: 0,
       z: 9 + Math.floor(index / 4) * 2.2,
       yaw: 0,
-      connected: true
+      connected: true,
+      skillCooldownUntil: 0,
+      skillActiveUntil: 0
     };
   }
 
@@ -283,10 +285,17 @@ export class MultiplayerRoom {
     const player = this.players.get(id);
     if (!player) return;
     if (message.type === 'position' && this.phase === 'playing') {
-      player.x = clamp(message.x, -15.8, 15.8);
+      player.x = clamp(message.x, -33.2, 33.2);
       player.y = clamp(message.y, 0, 5);
-      player.z = clamp(message.z, -15.8, 15.8);
+      player.z = clamp(message.z, -33.2, 33.2);
       player.yaw = clamp(message.yaw, -Math.PI * 2, Math.PI * 2);
+    } else if (message.type === 'ability' && this.phase === 'playing') {
+      const intent = message.intent && typeof message.intent === 'object' ? {
+        x: clamp(message.intent.x, -1, 1),
+        z: clamp(message.intent.z, -1, 1),
+        yaw: clamp(message.intent.yaw, -Math.PI * 2, Math.PI * 2)
+      } : {};
+      this.emit('ability-request', { playerId: id, intent });
     } else if (message.type === 'leave') {
       this.players.delete(id);
       this.emit('players', { players: this.listPlayers() });
@@ -378,6 +387,14 @@ export class MultiplayerRoom {
     if (this.role === 'client' && this.hostConnection?.open) {
       this.hostConnection.send({ type: 'position', ...position });
     }
+  }
+
+  requestAbility(intent = {}) {
+    if (this.role === 'client' && this.hostConnection?.open) {
+      this.hostConnection.send({ type: 'ability', intent });
+      return true;
+    }
+    return false;
   }
 
   updateProfile(profile) {

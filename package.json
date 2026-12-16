@@ -1,7 +1,7 @@
 {
-  "name": "bugou-v2-3d-browser-game",
-  "version": "2.3.0",
+  "name": "bugou-v2-5-3d-browser-game",
+  "version": "2.5.0",
   "private": true,
   "type": "module",
-  "description": "BUGOU?! 3D multiplayer browser game (static hosting; no build step)"
+  "description": "BUGOU?! 3D multiplayer with larger seeded maps, rare collectibles, animated avatars and unique skills (static hosting; no build step)"
 }
