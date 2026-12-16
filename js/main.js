@@ -73,7 +73,10 @@ function showScreen(name) {
   $('home-screen').classList.toggle('is-hidden', name !== 'home');
   $('lobby-screen').classList.toggle('is-hidden', name !== 'lobby');
   $('game-screen').classList.toggle('is-hidden', name !== 'game');
-  if (name !== 'game') $('mobile-controls').classList.remove('visible');
+  if (name !== 'game') {
+    $('mobile-controls').classList.remove('visible');
+    input.x = 0; input.z = 0; touchSprint = false; touchJump = false; joyPointer = null;
+  }
   gamePhase = name;
 }
 
@@ -558,7 +561,7 @@ function updateHud() {
   $('my-score').textContent = me?.score || 0;
   const shardsLeft = shardsActive.reduce((count, active) => count + (active ? 1 : 0), 0);
   $('shards-left').textContent = String(shardsLeft);
-  $('game-player-count') = `${players.length}/8`;
+  $('game-player-count').textContent = `${players.length}/8`;
   const remaining = Math.max(0, Math.ceil((gameEndsAt - Date.now()) / 1000));
   $('game-timer').textContent = `${String(Math.floor(remaining / 60)).padStart(2,'0')}:${String(remaining % 60).padStart(2,'0')}`;
   const list = $('game-score-list'); list.replaceChildren();
@@ -624,43 +627,145 @@ function renderLoop(now) {
 
 function setTouchButton(buttonId, setter) {
   const button = $(buttonId);
-  const onDown = event => { event.preventDefault(); setter(true); button.classList.add('pressed'); };
-  const onUp = event => { event.preventDefault(); setter(false); button.classList.remove('pressed'); };
-  button.addEventListener('pointerdown', onDown);
-  button.addEventListener('pointerup', onUp);
-  button.addEventListener('pointercancel', onUp);
-  button.addEventListener('lostpointercapture', onUp);
+  const activePointers = new Set();
+  const setPressed = value => {
+    setter(value);
+    button.classList.toggle('pressed', value);
+  };
+
+  if ('PointerEvent' in window) {
+    button.addEventListener('pointerdown', event => {
+      if (event.pointerType === 'mouse' && event.button !== 0) return;
+      event.preventDefault();
+      activePointers.add(event.pointerId);
+      setPressed(true);
+      try { button.setPointerCapture(event.pointerId); } catch { /* Capture is optional on older mobile browsers. */ }
+    }, { passive: false });
+    const release = event => {
+      if (!activePointers.delete(event.pointerId)) return;
+      setPressed(activePointers.size > 0);
+      if (event.cancelable) event.preventDefault();
+    };
+    window.addEventListener('pointerup', release, { passive: false });
+    window.addEventListener('pointercancel', release, { passive: false });
+    button.addEventListener('lostpointercapture', release);
+  } else {
+    // Older iOS/Android WebViews without Pointer Events.
+    button.addEventListener('touchstart', event => {
+      event.preventDefault();
+      for (const touch of event.changedTouches) activePointers.add(touch.identifier);
+      setPressed(true);
+    }, { passive: false });
+    const releaseTouch = event => {
+      for (const touch of event.changedTouches) activePointers.delete(touch.identifier);
+      setPressed(activePointers.size > 0);
+      if (event.cancelable) event.preventDefault();
+    };
+    window.addEventListener('touchend', releaseTouch, { passive: false });
+    window.addEventListener('touchcancel', releaseTouch, { passive: false });
+  }
   button.addEventListener('contextmenu', event => event.preventDefault());
+  return () => { activePointers.clear(); setPressed(false); };
 }
 
 function installTouchControls() {
   const base = $('joystick-base');
   const knob = $('joystick-knob');
-  const maxRadius = 37;
+  let activeTouchId = null;
+  let resetSprint = () => {};
+  let resetJump = () => {};
+
   const resetJoystick = () => {
-    joyPointer = null; input.x = 0; input.z = 0;
+    activeTouchId = null;
+    joyPointer = null;
+    input.x = 0;
+    input.z = 0;
     knob.style.transform = 'translate(0px, 0px)';
   };
-  base.addEventListener('pointerdown', event => {
-    event.preventDefault(); joyPointer = event.pointerId;
-    base.setPointerCapture?.(event.pointerId);
-    moveJoystick(event);
-  });
-  base.addEventListener('pointermove', event => { if (joyPointer === event.pointerId) moveJoystick(event); });
-  base.addEventListener('pointerup', event => { if (joyPointer === event.pointerId) resetJoystick(); });
-  base.addEventListener('pointercancel', resetJoystick);
-  function moveJoystick(event) {
+
+  const updateJoystick = (clientX, clientY) => {
     const rect = base.getBoundingClientRect();
-    let dx = event.clientX - (rect.left + rect.width/2);
-    let dy = event.clientY - (rect.top + rect.height/2);
-    const distance = Math.hypot(dx,dy);
-    if (distance > maxRadius) { dx = dx / distance * maxRadius; dy = dy / distance * maxRadius; }
-    input.x = dx / maxRadius;
-    input.z = dy / maxRadius;
+    const maxRadius = Math.max(24, Math.min(rect.width, rect.height) * .32);
+    let dx = clientX - (rect.left + rect.width / 2);
+    let dy = clientY - (rect.top + rect.height / 2);
+    const distance = Math.hypot(dx, dy);
+    if (distance > maxRadius) {
+      dx = dx / distance * maxRadius;
+      dy = dy / distance * maxRadius;
+    }
+    input.x = Math.max(-1, Math.min(1, dx / maxRadius));
+    input.z = Math.max(-1, Math.min(1, dy / maxRadius));
     knob.style.transform = `translate(${dx}px, ${dy}px)`;
+  };
+
+  if ('PointerEvent' in window) {
+    base.addEventListener('pointerdown', event => {
+      if (event.pointerType === 'mouse' && event.button !== 0) return;
+      if (activeTouchId !== null) return;
+      event.preventDefault();
+      activeTouchId = event.pointerId;
+      joyPointer = event.pointerId;
+      try { base.setPointerCapture(event.pointerId); } catch { /* Window-level listeners remain as fallback. */ }
+      updateJoystick(event.clientX, event.clientY);
+    }, { passive: false });
+
+    window.addEventListener('pointermove', event => {
+      if (activeTouchId !== event.pointerId) return;
+      if (event.cancelable) event.preventDefault();
+      updateJoystick(event.clientX, event.clientY);
+    }, { passive: false });
+
+    const endPointer = event => {
+      if (activeTouchId === event.pointerId) resetJoystick();
+    };
+    window.addEventListener('pointerup', endPointer, { passive: true });
+    window.addEventListener('pointercancel', endPointer, { passive: true });
+    base.addEventListener('lostpointercapture', endPointer);
+  } else {
+    base.addEventListener('touchstart', event => {
+      if (activeTouchId !== null) return;
+      const touch = event.changedTouches[0];
+      if (!touch) return;
+      event.preventDefault();
+      activeTouchId = touch.identifier;
+      joyPointer = touch.identifier;
+      updateJoystick(touch.clientX, touch.clientY);
+    }, { passive: false });
+
+    window.addEventListener('touchmove', event => {
+      if (activeTouchId === null) return;
+      const touch = Array.from(event.touches).find(item => item.identifier === activeTouchId);
+      if (!touch) return;
+      event.preventDefault();
+      updateJoystick(touch.clientX, touch.clientY);
+    }, { passive: false });
+
+    const endTouch = event => {
+      if (Array.from(event.changedTouches).some(item => item.identifier === activeTouchId)) resetJoystick();
+    };
+    window.addEventListener('touchend', endTouch, { passive: false });
+    window.addEventListener('touchcancel', endTouch, { passive: false });
   }
-  setTouchButton('mobile-sprint', value => { touchSprint = value; });
-  setTouchButton('mobile-jump', value => { if (value) jumpQueued = true; touchJump = value; });
+
+  resetSprint = setTouchButton('mobile-sprint', value => { touchSprint = value; });
+  resetJump = setTouchButton('mobile-jump', value => {
+    if (value) jumpQueued = true;
+    touchJump = value;
+  });
+
+  window.addEventListener('blur', () => {
+    resetJoystick();
+    resetSprint();
+    resetJump();
+  });
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) {
+      resetJoystick();
+      resetSprint();
+      resetJump();
+    }
+  });
+  base.addEventListener('contextmenu', event => event.preventDefault());
 }
 
 // Profile picker on the home screen.

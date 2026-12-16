@@ -13,3 +13,30 @@
 
 @keyframes gameGlitch{0%,100%{filter:none;transform:translate(0)}30%{filter:hue-rotate(35deg) saturate(1.4);transform:translate(2px,-1px)}65%{filter:hue-rotate(-35deg);transform:translate(-2px,1px)}}.game-screen.screen-glitch canvas{animation:gameGlitch .18s steps(2) infinite}
 @media(pointer:coarse){.mobile-controls{display:flex}.game-hint{display:none}}
+
+
+/* V2.2 mobile input reliability */
+html, body { overscroll-behavior: none; }
+#game-canvas { -webkit-tap-highlight-color: transparent; }
+.mobile-controls {
+  z-index: 20;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+}
+.joystick-base, .touch-action {
+  touch-action: none;
+  -webkit-tap-highlight-color: transparent;
+  user-select: none;
+  -webkit-user-select: none;
+}
+@media (hover: none) and (max-width: 900px) {
+  .mobile-controls { display: flex; }
+  .game-hint { display: none; }
+}
+@media (max-width: 760px) {
+  .game-screen { height: 100dvh; }
+  .mobile-controls { bottom: max(20px, env(safe-area-inset-bottom)); }
+}

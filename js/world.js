@@ -27,8 +27,8 @@ export class BugouWorld {
     this.scene.fog = new THREE.Fog(0x080c1a, 32, 83);
     this.camera = new THREE.PerspectiveCamera(52, 1, .1, 160);
     this.camera.position.set(0, 11, 15);
-    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: !this.isMobile(), alpha: false, powerPreference: 'high-performance' });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, this.isMobile() ? 1.35 : 1.7));
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: !this.isMobile(), alpha: false, powerPreference: this.isMobile() ? 'low-power' : 'high-performance' });
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, this.isMobile() ? 1 : 1.6));
     this.renderer.setSize(window.innerWidth, window.innerHeight, false);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -52,6 +52,12 @@ export class BugouWorld {
     this.buildAtmosphere();
     this.resizeHandler = () => this.resize();
     window.addEventListener('resize', this.resizeHandler, { passive: true });
+    window.addEventListener('orientationchange', this.resizeHandler, { passive: true });
+    window.visualViewport?.addEventListener('resize', this.resizeHandler, { passive: true });
+    if ('ResizeObserver' in window) {
+      this.resizeObserver = new ResizeObserver(this.resizeHandler);
+      this.resizeObserver.observe(canvas.parentElement || canvas);
+    }
   }
 
   isMobile() {
@@ -449,14 +455,19 @@ export class BugouWorld {
   }
 
   resize() {
-    this.camera.aspect = window.innerWidth / window.innerHeight;
+    const width = Math.max(1, Math.round(this.canvas.clientWidth || window.innerWidth));
+    const height = Math.max(1, Math.round(this.canvas.clientHeight || window.innerHeight));
+    this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, this.isMobile() ? 1.35 : 1.7));
-    this.renderer.setSize(window.innerWidth, window.innerHeight, false);
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, this.isMobile() ? 1 : 1.6));
+    this.renderer.setSize(width, height, false);
   }
 
   dispose() {
     window.removeEventListener('resize', this.resizeHandler);
+    window.removeEventListener('orientationchange', this.resizeHandler);
+    window.visualViewport?.removeEventListener('resize', this.resizeHandler);
+    this.resizeObserver?.disconnect();
     this.renderer.dispose();
     this.scene.traverse(object => {
       object.geometry?.dispose();
