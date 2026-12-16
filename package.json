@@ -1,6 +1,6 @@
 {
-  "name": "bugou-v2-5-3d-browser-game",
-  "version": "2.5.0",
+  "name": "bugou-v2-6-blender-avatar-pack",
+  "version": "2.6.0",
   "private": true,
   "type": "module",
   "description": "BUGOU?! 3D multiplayer with larger seeded maps, rare collectibles, animated avatars and unique skills (static hosting; no build step)"

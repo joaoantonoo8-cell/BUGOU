@@ -127,3 +127,6 @@ button, .avatar-option, .text-button, .game-leave-button { -webkit-tap-highlight
 .game-map-pill { max-width: min(220px, 42vw); }
 .skill-action:focus-visible, .pc-dpad button:focus-visible { outline: 2px solid #c8b3ff; outline-offset: 3px; }
 @media (max-width: 520px) { .game-brand-box { padding: 8px 10px; } .game-score-label { font-size: 7px; } }
+
+/* V2.6 imported character pack compatibility */
+.avatar-option:focus-visible,.primary-button:focus-visible,.secondary-button:focus-visible{outline:2px solid rgba(99,241,220,.9);outline-offset:3px}

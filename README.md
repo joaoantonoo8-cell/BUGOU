@@ -1,8 +1,14 @@
-# BUGOU?! — V2.5 (3D Multiplayer)
+# BUGOU?! — V2.6 (3D Multiplayer)
 
 Jogo 3D de navegador para **2 a 8 jogadores**, com menu, lobby e partida separados. Feito com HTML, CSS, JavaScript ES Modules e Three.js. Não usa Firebase, contas pagas ou chaves de API.
 
-## Novidades da V2.5
+## Novidades da V2.6
+
+- Oito personagens 3D em GLB com peças separadas e pivôs animáveis.
+- Carregamento dos modelos por GLTFLoader; modelos procedurais antigos permanecem como fallback.
+- Animações locais sincronizadas com a movimentação: braços, pernas, cabeça, caudas, bolhas e anéis.
+- Projeto Blender com script gerador para montar uma coleção editável, rigs e clipes Idle/Walk/Run/Jump/Skill.
+
 
 - **Arena maior:** mapa de 72 × 72 unidades, com limites e câmera ajustados para computador e celular.
 - **Quatro temas de mapa:** NEXUS NEON, JARDIM TÓXICO, FÁBRICA DOCE e VALE DE CRISTAL. Cada tema tem paleta, iluminação e elementos próprios.
@@ -18,7 +24,11 @@ Jogo 3D de navegador para **2 a 8 jogadores**, com menu, lobby e partida separad
 - **PC e celular:** WASD/setas, Espaço, Shift e Q; botões visíveis com mouse; analógico e botões de toque com suporte a múltiplos dedos.
 - **Perfil gratuito:** nome e avatar editáveis; nomes não podem se repetir dentro da mesma sala.
 
-Os personagens e cenários são construídos com geometrias 3D procedurais no Three.js, com materiais, iluminação e peças articuladas. O estilo procura lembrar modelos low-poly feitos em um programa 3D, mas não são arquivos `.blend` do Blender.
+Os oito avatares do jogo agora são modelos GLB com materiais PBR e nós separados para cabeça, braços, pernas e acessórios. O jogo anima os pivôs por código e, quando um GLB contém clipes Blender, usa também AnimationMixer. Se os GLBs não carregarem, os modelos procedurais antigos entram como reserva.
+
+### Arquivos Blender
+
+O diretório `blender/` contém `create_bugou_characters.py`. Execute-o pelo workspace Scripting do Blender 4.1 ou superior. Ele cria uma cena editável com oito coleções independentes, rigs e clipes Idle, Walk, Run, Jump e Skill; salva `BUGOU_8_Characters.blend` e exporta oito GLBs para `~/BUGOU_Blender_Character_Pack/assets/avatars/`. O ambiente desta entrega não tem o aplicativo Blender, então o `.blend` binário ainda precisa ser gerado executando esse script no Blender. Os GLBs incluídos no jogo já estão prontos e foram exportados e reabertos para verificação com Trimesh.
 
 ## Como executar localmente
 
@@ -34,7 +44,7 @@ Abra `http://localhost:8000`.
 
 ## Como publicar no GitHub Pages
 
-1. Envie `index.html`, `styles.css`, `package.json`, `.nojekyll`, `README.md` e a pasta `js/` para a raiz do repositório.
+1. Envie `index.html`, `styles.css`, `package.json`, `.nojekyll`, `README.md` e as pastas `js/`, `assets/` e `blender/` para a raiz do repositório.
 2. Abra **Settings → Pages**.
 3. Em **Build and deployment**, selecione **Deploy from a branch**, branch `main` e pasta `/ (root)`.
 4. Salve e abra `https://SEU-USUARIO.github.io/SEU-REPOSITORIO/`.
@@ -54,6 +64,9 @@ A sala usa PeerJS/WebRTC com o serviço público de sinalização padrão do Pee
 ## Testes desta entrega
 
 - Sintaxe dos módulos JavaScript verificada com `node --check`.
+- Oito arquivos GLB reabertos com Trimesh: 28–34 peças por personagem, nós de pivô nomeados e limites 3D válidos.
+- Referências dos caminhos dos GLBs conferidas em relação à pasta `assets/avatars/`.
+- Script Blender validado com compilação sintática Python; não foi executado dentro do Blender neste ambiente.
 - Geração procedural testada em 500 combinações de sementes e mapas: 34 obstáculos e 12 cristais por combinação, sem cristais ou pontos de início dentro dos colisores.
 - Caminhos em grade testados em 80 combinações de mapa/semente: os 12 cristais permaneceram alcançáveis a partir da área inicial.
 - 51.840 posições alternativas de cristais em eventos de rotação/tempestade foram verificadas: nenhum item ficou dentro de obstáculos ou fora dos limites de movimento.

@@ -5,11 +5,11 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#080b16">
   <meta name="description" content="BUGOU?! — jogo 3D multiplayer grátis para 2 a 8 jogadores.">
-  <title>BUGOU?! — V2.5 Mapas Procedurais + Habilidades</title>
+  <title>BUGOU?! — V2.6 Blender Character Pack + GLB Avatars</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700;800&family=Space+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="./styles.css?v=2.5.0">
+  <link rel="stylesheet" href="./styles.css?v=2.6.0">
 </head>
 <body>
   <div class="ambient ambient-a"></div><div class="ambient ambient-b"></div>
@@ -19,7 +19,7 @@
     <header class="top-nav">
       <a class="brand-small" href="#home" aria-label="BUGOU início">BUGOU<span>?!</span></a>
       <div class="nav-status"><i class="status-dot"></i> JOGO DE FESTA 3D <span class="nav-divider"></span> 2–8 JOGADORES</div>
-      <div class="version-chip">VERSÃO 2.5</div>
+      <div class="version-chip">VERSÃO 2.6</div>
     </header>
 
     <section class="home-layout">
@@ -162,8 +162,11 @@
   </div>
 
   <div id="toast" class="toast is-hidden" role="status" aria-live="polite"></div>
+  <script type="importmap">
+    {"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js"}}
+  </script>
   <script type="module">
-    import('./js/main.js?v=2.5.0').catch(error => {
+    import('./js/main.js?v=2.6.0').catch(error => {
       console.error('BUGOU?! não iniciou:', error);
       const message = document.getElementById('home-message');
       if (message) message.textContent = 'Erro ao carregar o jogo. Atualize a página e confira se todos os arquivos da pasta js foram enviados.';

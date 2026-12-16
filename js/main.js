@@ -1,5 +1,5 @@
-import { MultiplayerRoom, cleanName } from './network.js?v=2.5.0';
-import { MAP_IDS, MAPS, TELEPORT_PADS, WORLD_LIMIT, generateWorldLayout, getShardPosition, isLayoutBlocked, isMapBlocked, isInMapHazard } from './map-data.js?v=2.5.0';
+import { MultiplayerRoom, cleanName } from './network.js?v=2.6.0';
+import { MAP_IDS, MAPS, TELEPORT_PADS, WORLD_LIMIT, generateWorldLayout, getShardPosition, isLayoutBlocked, isMapBlocked, isInMapHazard } from './map-data.js?v=2.6.0';
 let SHARDS = [];
 const avatarEmoji = { bot:'🤖', slime:'🟢', cat:'🐱', ghost:'👻', alien:'👽', cube:'🧊', fox:'🦊', orb:'🔮' };
 const avatarLabels = { bot:'Bot', slime:'Geleca', cat:'Gato', ghost:'Fantasma', alien:'Alien', cube:'Cubo', fox:'Raposa', orb:'Orbe' };
@@ -323,7 +323,7 @@ async function ensureWorld(mapId = currentMapId, seed = mapSeed) {
     world.setMap?.(currentMapId, mapSeed);
     return world;
   }
-  const module = await import('./world.js?v=2.5.0');
+  const module = await import('./world.js?v=2.6.0');
   world = new module.BugouWorld($('game-canvas'), currentMapId, mapSeed);
   return world;
 }

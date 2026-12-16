@@ -1,9 +1,17 @@
-import { SHARD_POSITIONS, EVENT_BOXES, HOLE_POSITIONS, TELEPORT_PADS, MAPS, generateWorldLayout, getEventBoxes, getShardPosition } from './map-data.js?v=2.5.0';
+import { SHARD_POSITIONS, EVENT_BOXES, HOLE_POSITIONS, TELEPORT_PADS, MAPS, generateWorldLayout, getEventBoxes, getShardPosition } from './map-data.js?v=2.6.0';
 
 const THREE = await (async () => {
   try { return await import('https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js'); }
   catch { return await import('https://unpkg.com/three@0.160.0/build/three.module.js'); }
 })();
+
+let GLTFLoaderClass = null;
+try {
+  ({ GLTFLoader: GLTFLoaderClass } = await import('https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/loaders/GLTFLoader.js'));
+} catch (firstError) {
+  try { ({ GLTFLoader: GLTFLoaderClass } = await import('https://unpkg.com/three@0.160.0/examples/jsm/loaders/GLTFLoader.js')); }
+  catch (secondError) { console.warn('BUGOU?!: GLTFLoader indisponível; usando avatares procedurais.', secondError); }
+}
 
 const AVATAR_META = {
   bot: { label: 'Bot', color: 0x62eadc },
@@ -40,6 +48,8 @@ export class BugouWorld {
     this.renderer.shadowMap.enabled = !this.isMobile();
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.players = new Map();
+    this.avatarTemplates = new Map();
+    this.avatarLoader = GLTFLoaderClass ? new GLTFLoaderClass() : null;
     this.shards = [];
     this.shardState = [];
     this.eventGroups = new Map();
@@ -55,6 +65,7 @@ export class BugouWorld {
     this.buildEventVisuals();
     this.buildShards();
     this.buildAtmosphere();
+    this.loadAvatarTemplates();
     this.resizeHandler = () => this.resize();
     window.addEventListener('resize', this.resizeHandler, { passive: true });
     window.addEventListener('orientationchange', this.resizeHandler, { passive: true });
@@ -468,6 +479,64 @@ export class BugouWorld {
     this.scene.add(clouds); this.decorations.push({ mesh: clouds, spin: -.002 });
   }
 
+  loadAvatarTemplates() {
+    if (!this.avatarLoader) return;
+    for (const avatarId of Object.keys(AVATAR_META)) {
+      const url = new URL(`../assets/avatars/${avatarId}.glb`, import.meta.url).href;
+      this.avatarLoader.load(url, gltf => {
+        const template = gltf.scene;
+        template.name = `BUGOU_${avatarId.toUpperCase()}_TEMPLATE`;
+        template.traverse(object => {
+          if (object.isMesh) {
+            object.castShadow = this.renderer.shadowMap.enabled;
+            object.receiveShadow = true;
+            if (object.material) object.material.side = THREE.FrontSide;
+          }
+        });
+        this.avatarTemplates.set(avatarId, { scene: template, animations: gltf.animations || [] });
+        // Upgrade players who spawned while their model was still downloading.
+        for (const group of this.players.values()) {
+          if (group.userData.avatar === avatarId && !group.userData.usesGLB) this.attachAvatarTemplate(group, avatarId);
+        }
+      }, undefined, error => console.warn(`BUGOU?!: não foi possível carregar ${avatarId}.glb; usando modelo de reserva.`, error));
+    }
+  }
+
+  attachAvatarTemplate(group, avatarId) {
+    const templateData = this.avatarTemplates.get(avatarId);
+    if (!templateData || !group?.userData?.modelGroup || group.userData.usesGLB) return false;
+    const model = templateData.scene.clone(true);
+    model.name = `Avatar_${avatarId}`;
+    // Each player gets independent resources so removing one cannot dispose another player's model.
+    model.traverse(object => {
+      if (!object.isMesh) return;
+      object.geometry = object.geometry?.clone();
+      if (Array.isArray(object.material)) object.material = object.material.map(material => material.clone());
+      else if (object.material) object.material = object.material.clone();
+      object.castShadow = this.renderer.shadowMap.enabled;
+      object.receiveShadow = true;
+    });
+    group.userData.proceduralGroup.visible = false;
+    group.userData.modelGroup.add(model);
+    const find = name => model.getObjectByName(name);
+    group.userData.armPivots = [find('Arm_L'), find('Arm_R')].filter(Boolean);
+    group.userData.legPivots = [find('Leg_L'), find('Leg_R')].filter(Boolean);
+    group.userData.modelParts = {
+      head: find('Head'), tail: find('Tail'), slime: find('Slime_Blob'),
+      botLight: find('Bot_Antenna_Light'), alienLight: find('Alien_AntennaOrb'),
+      ghostHalo: find('Ghost_Halo'), orbRing: find('Orb_Ring_Outer'),
+      orbRingInner: find('Orb_Ring_Inner'),
+      foxTail: find('Tail_Fluff') || find('Fox_Tail'),
+      catTail: find('Tail_Fluff') || find('Cat_Tail')
+    };
+    group.userData.mixer = templateData.animations.length ? new THREE.AnimationMixer(model) : null;
+    group.userData.animationClips = templateData.animations || [];
+    group.userData.currentClipName = '';
+    group.userData.currentClipAction = null;
+    group.userData.usesGLB = true;
+    return true;
+  }
+
   createAvatar(player) {
     const avatarId = AVATAR_META[player.avatar] ? player.avatar : 'bot';
     const baseColor = Number(player.color) || AVATAR_META[avatarId].color;
@@ -475,6 +544,12 @@ export class BugouWorld {
     const darkMaterial = mat(0x12182a, .24, .18, 0x080d18, .1);
     const whiteMaterial = mat(0xf7fbff, .25, .05, 0x8aaaff, .3);
     const group = new THREE.Group();
+    const proceduralGroup = new THREE.Group();
+    proceduralGroup.name = 'Procedural_Fallback_Avatar';
+    group.add(proceduralGroup);
+    const modelGroup = new THREE.Group();
+    modelGroup.name = 'Imported_GLB_Avatar';
+    group.add(modelGroup);
     const specialParts = {};
     const add = (geometry, material, position, scale, rotation) => {
       const mesh = new THREE.Mesh(geometry, material);
@@ -483,7 +558,7 @@ export class BugouWorld {
       if (rotation) mesh.rotation.set(...rotation);
       mesh.castShadow = this.renderer.shadowMap.enabled;
       mesh.receiveShadow = false;
-      group.add(mesh);
+      proceduralGroup.add(mesh);
       return mesh;
     };
 
@@ -560,10 +635,10 @@ export class BugouWorld {
     const trimMaterial = new THREE.MeshStandardMaterial({ color:baseColor, metalness:.58, roughness:.2, emissive:baseColor, emissiveIntensity:.22 });
     const armPivots = [], legPivots = [];
     for (const side of [-1,1]) {
-      const arm = new THREE.Group(); arm.position.set(side*.52,1.34,0); group.add(arm); armPivots.push(arm);
+      const arm = new THREE.Group(); arm.position.set(side*.52,1.34,0); proceduralGroup.add(arm); armPivots.push(arm);
       const armMesh = new THREE.Mesh(new THREE.CapsuleGeometry(.12,.36,4,8), bodyMaterial); armMesh.position.y=-.2; armMesh.rotation.z=side*.16; arm.add(armMesh);
       const hand = new THREE.Mesh(new THREE.SphereGeometry(.15,10,8), trimMaterial); hand.position.y=-.4; arm.add(hand);
-      const leg = new THREE.Group(); leg.position.set(side*.22,.48,0); group.add(leg); legPivots.push(leg);
+      const leg = new THREE.Group(); leg.position.set(side*.22,.48,0); proceduralGroup.add(leg); legPivots.push(leg);
       const shin = new THREE.Mesh(new THREE.CapsuleGeometry(.13,.3,4,8), jointMaterial); shin.position.y=-.17; leg.add(shin);
       const shoe = new THREE.Mesh(new THREE.BoxGeometry(.31,.17,.42), shoeMaterial); shoe.position.set(0,-.36,-.04); leg.add(shoe);
       const shoeTrim = new THREE.Mesh(new THREE.BoxGeometry(.29,.055,.43), trimMaterial); shoeTrim.position.set(0,-.265,-.04); leg.add(shoeTrim);
@@ -574,7 +649,7 @@ export class BugouWorld {
 
     // Floor ring and an always-facing nameplate, rendered above the character.
     const ring = new THREE.Mesh(new THREE.TorusGeometry(.64,.035,7,32), new THREE.MeshBasicMaterial({ color: baseColor }));
-    ring.rotation.x = Math.PI/2; ring.position.y = .11; group.add(ring);
+    ring.rotation.x = Math.PI/2; ring.position.y = .11; proceduralGroup.add(ring);
 
     const labelCanvas = document.createElement('canvas'); labelCanvas.width = 512; labelCanvas.height = 128;
     const context = labelCanvas.getContext('2d');
@@ -611,7 +686,8 @@ export class BugouWorld {
       skillFx.add(particle); skillParticles.push(particle);
     }
     skillFx.visible=false; group.add(skillFx);
-    group.userData={avatar:avatarId,name:player.name,labelTexture,nameplate:label,armPivots,legPivots,specialParts,skillFx,skillRing,skillShield:shield,skillParticles,animTime:Math.random()*6.28,moveAmount:0,previousPosition:new THREE.Vector3(player.x||0,player.y||0,player.z||0)};
+    group.userData={avatar:avatarId,name:player.name,labelTexture,nameplate:label,armPivots,legPivots,specialParts,skillFx,skillRing,skillShield:shield,skillParticles,proceduralGroup,modelGroup,modelParts:null,mixer:null,animationClips:[],currentClipName:'',currentClipAction:null,usesGLB:false,animTime:Math.random()*6.28,moveAmount:0,previousPosition:new THREE.Vector3(player.x||0,player.y||0,player.z||0)};
+    this.attachAvatarTemplate(group, avatarId);
     return group;
   }
 
@@ -643,6 +719,8 @@ export class BugouWorld {
         created.position.set(player.x || 0, player.y || 0, player.z || 0);
         this.players.set(player.id, created);
         this.scene.add(created);
+      } else if (!old.userData.usesGLB && this.avatarTemplates.has(player.avatar)) {
+        this.attachAvatarTemplate(old, player.avatar);
       }
     });
   }
@@ -666,26 +744,62 @@ export class BugouWorld {
       group.rotation.y += (Number(player.yaw || 0) - group.rotation.y) * Math.min(1, dt * 12);
       group.userData.animTime += dt * (5.2 + moving * 10);
       const gait = Math.sin(group.userData.animTime);
-      group.userData.legPivots?.forEach((limb,index) => { limb.rotation.x = gait * .62 * moving * (index ? -1 : 1); });
-      group.userData.armPivots?.forEach((limb,index) => { limb.rotation.x = -gait * .52 * moving * (index ? -1 : 1); limb.rotation.z = (index ? 1 : -1) * (.12 + Math.abs(gait) * .08) * moving; });
+      if (!group.userData.mixer) {
+        group.userData.legPivots?.forEach((limb,index) => { limb.rotation.x = gait * .62 * moving * (index ? -1 : 1); });
+        group.userData.armPivots?.forEach((limb,index) => { limb.rotation.x = -gait * .52 * moving * (index ? 1 : -1); limb.rotation.z = (index ? 1 : -1) * (.12 + Math.abs(gait) * .08) * moving; });
+      }
       const idleWave = Math.sin(group.userData.animTime * .42);
       const idleBob = Math.sin(performance.now() * .0025 + (player.id.length||1)) * .025;
       const walkBob = Math.abs(gait) * .055 * moving;
       group.position.y = target.y + idleBob + walkBob;
       const parts = group.userData.specialParts || {};
-      if (parts.slimeBody) {
+      if (!group.userData.mixer && parts.slimeBody) {
         const squash = Math.sin(group.userData.animTime * 1.7) * (.035 + moving * .025);
         parts.slimeBody.scale.set(1 + squash, .9 - squash * 1.3, 1 + squash);
         parts.slimeBubble.position.y = 1.44 + Math.sin(group.userData.animTime * 2.2) * .055;
       }
-      if (parts.catTail) { parts.catTail.rotation.x = Math.PI/2 + Math.sin(group.userData.animTime * 1.35) * .16; parts.catTail.rotation.z = Math.sin(group.userData.animTime * 1.8) * .3; }
-      if (parts.catHead) parts.catHead.rotation.z = Math.sin(group.userData.animTime * .75) * .035;
-      if (parts.ghostBody) { parts.ghostBody.position.y = 1.04 + Math.sin(group.userData.animTime * 1.05) * .09; parts.ghostBody.rotation.z = Math.sin(group.userData.animTime * .7) * .07; }
-      if (parts.alienAntenna) parts.alienAntenna.scale.setScalar(1 + Math.sin(group.userData.animTime * 3.2) * .16);
-      if (parts.botAntenna) parts.botAntenna.scale.setScalar(1 + Math.sin(group.userData.animTime * 2.6) * .12);
-      if (parts.cubeBody) parts.cubeBody.rotation.z = Math.sin(group.userData.animTime * .8) * (.025 + moving * .025);
-      if (parts.foxTail) { parts.foxTail.rotation.x = Math.PI/2 + Math.sin(group.userData.animTime * 1.7) * .18; parts.foxTail.rotation.z = Math.sin(group.userData.animTime * 2.3) * .24; }
-      if (parts.orbRing) parts.orbRing.rotation.z += dt * (moving > .2 ? 1.55 : .72);
+      if (!group.userData.mixer && parts.catTail) { parts.catTail.rotation.x = Math.PI/2 + Math.sin(group.userData.animTime * 1.35) * .16; parts.catTail.rotation.z = Math.sin(group.userData.animTime * 1.8) * .3; }
+      if (!group.userData.mixer && parts.catHead) parts.catHead.rotation.z = Math.sin(group.userData.animTime * .75) * .035;
+      if (!group.userData.mixer && parts.ghostBody) { parts.ghostBody.position.y = 1.04 + Math.sin(group.userData.animTime * 1.05) * .09; parts.ghostBody.rotation.z = Math.sin(group.userData.animTime * .7) * .07; }
+      if (!group.userData.mixer && parts.alienAntenna) parts.alienAntenna.scale.setScalar(1 + Math.sin(group.userData.animTime * 3.2) * .16);
+      if (!group.userData.mixer && parts.botAntenna) parts.botAntenna.scale.setScalar(1 + Math.sin(group.userData.animTime * 2.6) * .12);
+      if (!group.userData.mixer && parts.cubeBody) parts.cubeBody.rotation.z = Math.sin(group.userData.animTime * .8) * (.025 + moving * .025);
+      if (!group.userData.mixer && parts.foxTail) { parts.foxTail.rotation.x = Math.PI/2 + Math.sin(group.userData.animTime * 1.7) * .18; parts.foxTail.rotation.z = Math.sin(group.userData.animTime * 2.3) * .24; }
+      if (!group.userData.mixer && parts.orbRing) parts.orbRing.rotation.z += dt * (moving > .2 ? 1.55 : .72);
+      const modelParts = group.userData.modelParts;
+      if (group.userData.mixer) {
+        const abilityNow = Number(player.skillActiveUntil || 0) > Date.now();
+        const desiredClip = abilityNow ? 'Skill' : target.y > .25 ? 'Jump' : planarSpeed > 8.7 ? 'Run' : moving > .08 ? 'Walk' : 'Idle';
+        if (desiredClip !== group.userData.currentClipName) {
+          const clip = group.userData.animationClips.find(item => item.name.toLowerCase().endsWith(desiredClip.toLowerCase()));
+          if (clip) {
+            group.userData.currentClipAction?.fadeOut(.12);
+            const action = group.userData.mixer.clipAction(clip);
+            action.reset().fadeIn(.12).play();
+            group.userData.currentClipAction = action;
+            group.userData.currentClipName = desiredClip;
+          }
+        }
+        group.userData.mixer.update(dt);
+      } else if (modelParts) {
+        if (modelParts.head) {
+          modelParts.head.rotation.z = Math.sin(group.userData.animTime * .72) * (.025 + moving * .035);
+          modelParts.head.rotation.x = Math.sin(group.userData.animTime * .48) * .018;
+        }
+        if (modelParts.tail) {
+          modelParts.tail.rotation.x = Math.sin(group.userData.animTime * 1.5) * (.12 + moving * .16);
+          modelParts.tail.rotation.z = Math.sin(group.userData.animTime * 1.9) * .2;
+        }
+        if (modelParts.slime) {
+          const squash = Math.sin(group.userData.animTime * 2.1) * (.035 + moving * .05);
+          modelParts.slime.scale.set(1 + squash, 1 - squash * 1.25, 1 + squash);
+        }
+        if (modelParts.botLight) modelParts.botLight.scale.setScalar(1 + Math.sin(group.userData.animTime * 3) * .12);
+        if (modelParts.alienLight) modelParts.alienLight.scale.setScalar(1 + Math.sin(group.userData.animTime * 3.3) * .16);
+        if (modelParts.ghostHalo) modelParts.ghostHalo.rotation.y += dt * .8;
+        if (modelParts.orbRing) modelParts.orbRing.rotation.y += dt * (moving > .2 ? 1.7 : .9);
+        if (modelParts.orbRingInner) modelParts.orbRingInner.rotation.x += dt * 1.1;
+      }
       const jumpTilt = target.y > .2 ? -.16 : 0;
       group.rotation.x += (jumpTilt - group.rotation.x) * Math.min(1,dt*8);
       const avatarScale = eventName === 'BIG_HEAD' ? 1.2 : 1;
